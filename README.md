@@ -115,7 +115,9 @@ indexed afterwards. With
 synthetic releases: install, rollback and a killed install. The light with simulated readings, and by eye while adopted.
 The extras: downloads, conversion, and each model called through Keystone's own code on the device, with test clips and photos.
 
-Not tested: the extras with real Protect events, a real third-party camera, a full reinstall with the latest scripts, a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
+Descriptions also ran on 12 real Protect events, in 15 to 66 seconds each, from the event's arrival to its sentence.
+
+Not tested: speech on a real Protect event, a real third-party camera, a full reinstall with the latest scripts, a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
 
 ## Help and contributing
 Open an issue for a bug in this port, and report security problems privately as [SECURITY.md](SECURITY.md) says.
