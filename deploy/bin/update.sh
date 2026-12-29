@@ -199,7 +199,9 @@ restore() {
 
 case "${1:-}" in
   status) git_ log -1 --format='running: %h, on top of %(describe:tags,abbrev=0)' cloudkey; tail -n 5 $STATUS 2>/dev/null || echo "no update has run yet"; exit ;;
-  version|release|recover) exec 9> /run/keystone-update.lock; flock -n 9 || { echo "another update is running"; exit 0; }
+  version|release|recover) exec 9> /run/keystone-update.lock
+    # The daily version check can hold the lock for 10 minutes; the weekly update must not skip a week because of it.
+    w=0; [ "$1" = release ] && w=1800; flock -w $w 9 || { echo "another update is running"; exit 0; }
     # Left over only if power was lost mid-install: that version was never confirmed, so go back.
     [ -e $B/backup/pending ] && { restore; echo "$(date '+%F %T %Z') recovered: an interrupted update was undone" >> $STATUS; say "an interrupted update was undone"; }
     "$@" ;;

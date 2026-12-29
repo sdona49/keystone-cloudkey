@@ -167,6 +167,11 @@ files() {
   cp $DL/src/deploy/bin/* $DL/src/deploy/setup-pg.sh $B/bin/; chmod 755 $B/bin/*
   cp $DL/src/deploy/units/* $B/units/; cp $DL/src/deploy/known-test-failures $B/
   install -m 640 -g 10001 $DL/src/deploy/config.yaml $R/etc/keystone/config.yaml
+  # Come back as the same device after an uninstall: Protect 7.4.119 dropped every connection from a new MAC.
+  local mac s=$R/var/lib/keystone/device-state.json; mac=$(cat /srv/keystone-mac 2>/dev/null || true)
+  if [[ "$mac" =~ ^[0-9A-F]{12}$ ]] && [ ! -e $s ]; then
+    printf '{"mac": "%s"}\n' "$mac" > $s; chown 10001:10001 $s; chmod 600 $s
+  fi
 }
 
 undo() {
@@ -216,7 +221,7 @@ main() {
   switch_over
   rm -rf $DL $B/.installing $B/.lock
   say "Done"
-  echo "Open UniFi Protect > UniFi Devices and adopt the AI Key at $(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')."
+  echo "Open UniFi Protect > UniFi Devices, remove any old entry for this AI Key, and adopt the one at $(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')."
   echo "If it asks for a login, use ubnt / ubnt. Then choose your cameras under Settings > Intelligence."
   echo "It prepares its word list for about two hours after the first start; searches may be slow or incomplete until then. A restart continues where it stopped. To remove it: $B/bin/uninstall.sh --yes"
 }

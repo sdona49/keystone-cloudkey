@@ -19,7 +19,11 @@ curl -fsSL https://raw.githubusercontent.com/sdona49/keystone-cloudkey/main/inst
    then. A restart continues where it stopped.
 
 It downloads about 450 MB and needs 3 GB free. Run the command again if a download fails. If the last step fails, it
-switches UniFi Network back on. Remove it with `/srv/keystone/bin/uninstall.sh --yes`.
+switches UniFi Network back on.
+
+**To uninstall,** remove the AI Key in Protect first, then run `/srv/keystone/bin/uninstall.sh --yes`. Only its MAC
+address stays, in `/srv/keystone-mac`, so a reinstall is the same device to Protect. If Protect still lists the old
+entry after a reinstall, remove it, then adopt again.
 
 **Model licences:** MobileCLIP2 (search) and InsightFace (faces) are for non-commercial research only. The installer
 downloads them from their original sources and asks you to accept that you are responsible for complying.
@@ -53,6 +57,8 @@ Behaves like a real AI Key. `controller.host: auto` learns the console from its 
 - **Remove in Protect** or **hold reset 5-10 s**: factory default. Erases console, faces, history and search index;
   keeps the MAC, models, software and updater. A 1-4 s press reboots.
 - Ubiquiti's own button handler is off (`infctld -n`), because its reset reformats the storage Keystone lives on.
+- If Protect accepts the login but drops the connection (`Control WSS closed (close_code=1006)`), it probably still lists
+  this device under another MAC. Remove the old entry in Protect, then adopt again.
 - `tools/pair.sh` tests adopt, remove, reset and re-adopt between two mock consoles on loopback.
 - After a button reset the old console keeps polling with its old password, so `invalid credentials` warnings are normal
   until it is adopted again. Login backoff is off while unadopted, because it used to block Adopt.
@@ -60,7 +66,8 @@ Behaves like a real AI Key. `controller.host: auto` learns the console from its 
   with the password Protect sets.
 
 ## Tested
-On one real UC-CK with Protect 7.4.119: Remove, button reset, Adopt after each, and events indexed afterwards. With
+On one real UC-CK with Protect 7.4.119: install, uninstall, reinstall, Remove, button reset, Adopt after each, and events
+indexed afterwards. With
 synthetic releases: install, rollback and a killed install.
 
 Not tested: a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
