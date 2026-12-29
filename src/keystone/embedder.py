@@ -284,6 +284,9 @@ class ClipOnnxEmbedder:
         self.hf_repo = str(config.hf_repo or "").strip() or default_repo
         self.quantization = normalize_quantization(config.quantization, model=self.clip_model)
         self.cache_id = f"clip:{self.hf_repo}:{self.clip_model}:{self.quantization}"
+        # Searches wait for the index batch in progress. This profile is for hosts that need
+        # about a second per tag, so keep that wait short.
+        self.index_batch = 16 if self.clip_model == MOBILECLIP_MODEL else 128
         self.lazy_text_model = bool(getattr(config, "lazy_text_model", False))
         self.text_idle_unload_seconds = max(
             0.0, float(getattr(config, "text_model_idle_unload_seconds", 0) or 0)

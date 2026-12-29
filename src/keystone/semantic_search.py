@@ -337,6 +337,32 @@ class SemanticTagIndex:
         except Exception as exc:
             LOG.warning("Could not persist semantic tag cache %s: %s", path, exc)
 
+    def _load_partial_sync(self, path: Path, limit: int) -> np.ndarray:
+        """Return the intact leading rows of an interrupted build and drop anything after them."""
+        width = self.embedder.dimensions
+        try:
+            data = path.read_bytes() if path.is_file() else b""
+            rows = np.frombuffer(data, np.float16, len(data) // (2 * width) * width).reshape(-1, width)[:limit]
+            bad = np.flatnonzero(~(np.isfinite(rows).all(axis=1) & rows.any(axis=1)))
+            rows = rows[: bad[0]] if bad.size else rows
+            if len(data) != rows.nbytes:
+                with path.open("r+b") as f:
+                    f.truncate(rows.nbytes)
+            return rows
+        except OSError as exc:
+            LOG.warning("Could not read the unfinished semantic index %s: %s", path, exc)
+            return np.empty((0, width), dtype=np.float16)
+
+    def _save_partial_sync(self, path: Path, offset: int, batch: np.ndarray) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # Write at the exact row: after a failed write the gap reads as zeros and is rebuilt.
+            with path.open("r+b" if path.exists() else "w+b") as f:
+                f.seek(offset * batch.shape[1] * 2)
+                f.write(batch.astype(np.float16).tobytes())
+        except OSError as exc:
+            LOG.warning("Could not save semantic index progress %s: %s", path, exc)
+
     def _finalize_matrices(self, sorted_tags: list[str], raw_mat: np.ndarray) -> None:
         norms = np.linalg.norm(raw_mat, axis=1, keepdims=True)
         norms = np.where(norms > 0, norms, 1.0)
@@ -354,11 +380,22 @@ class SemanticTagIndex:
         self._physical_mask = np.asarray([_is_physical_tag(t) for t in sorted_tags], dtype=bool)
 
     async def _embed_index_texts(
-        self, texts: list[str], batch_size: int, embed_batch: _IndexBatchEncoder | None
+        self,
+        texts: list[str],
+        batch_size: int,
+        embed_batch: _IndexBatchEncoder | None,
+        partial: Path | None = None,
     ) -> np.ndarray:
         # Release each batch of Python floats before requesting the next inference slot.
         vectors = np.empty((len(texts), self.embedder.dimensions), dtype=np.float32)
-        for offset in range(0, len(texts), batch_size):
+        done = 0
+        if partial is not None:
+            saved = await asyncio.to_thread(self._load_partial_sync, partial, len(texts))
+            done = len(saved)
+            vectors[:done] = saved
+            if done:
+                LOG.info("Continuing the semantic index at %d of %d tags", done, len(texts))
+        for offset in range(done, len(texts), batch_size):
             chunk = texts[offset : offset + batch_size]
             if embed_batch is None:
                 rows = await self.embedder.embed_texts_batch(chunk, batch_size=batch_size)  # type: ignore[attr-defined]
@@ -369,6 +406,8 @@ class SemanticTagIndex:
                 raise ValueError("Unexpected semantic embedding batch shape")
             vectors[offset : offset + len(chunk)] = batch
             del rows
+            if partial is not None:
+                await asyncio.to_thread(self._save_partial_sync, partial, offset, batch)
         return vectors
 
     async def _build_prototypes(self, embed_batch: _IndexBatchEncoder | None) -> None:
@@ -376,7 +415,9 @@ class SemanticTagIndex:
         cache_path = self._cache_path(all_prompts)
         arr = await asyncio.to_thread(self._load_cache_sync, cache_path, all_prompts) if cache_path else None
         if arr is None:
-            arr = await self._embed_index_texts(all_prompts, 64, embed_batch)
+            arr = await self._embed_index_texts(
+                all_prompts, min(64, getattr(self.embedder, "index_batch", 64)), embed_batch
+            )
             if cache_path:
                 await asyncio.to_thread(self._save_cache_sync, cache_path, all_prompts, arr)
         proto_mean = arr.mean(axis=0)
@@ -428,10 +469,17 @@ class SemanticTagIndex:
                     "Building CLIP semantic index for %d Protect RAM tags (one-time cache)...",
                     len(sorted_tags),
                 )
-                raw_mat = await self._embed_index_texts(sorted_tags, 128, embed_batch)
+                # The file name covers the model and the tag list, so progress is never mixed.
+                partial = cache_path.with_suffix(".partial") if cache_path is not None else None
+                raw_mat = await self._embed_index_texts(
+                    sorted_tags, getattr(self.embedder, "index_batch", 128), embed_batch, partial
+                )
                 cache_path = self._cache_path(sorted_tags)
                 if cache_path is not None:
                     await asyncio.to_thread(self._save_cache_sync, cache_path, sorted_tags, raw_mat)
+                if partial is not None:
+                    with contextlib.suppress(OSError):
+                        partial.unlink(missing_ok=True)
                 self.cache_hit = False
 
             self._finalize_matrices(sorted_tags, raw_mat)
