@@ -2,7 +2,7 @@
 # run.sh postgres | keystone ARGS... | python ARGS...   (always as an unprivileged user inside the folder)
 R=/srv/keystone/root; what=$1; shift
 L=/usr/lib/arm-linux-gnueabihf
-E=(/usr/bin/env -i PATH=/usr/bin:/usr/sbin LC_ALL=C.UTF-8 TZ=Australia/Brisbane)
+E=(/usr/bin/env -i PATH=/usr/bin:/usr/sbin LC_ALL=C.UTF-8 TZ=$(cat /etc/timezone))
 case "$what" in
 postgres) exec chroot --userspec=5432:5432 --groups=5432 $R "${E[@]}" /usr/lib/postgresql/17/bin/postgres -D /var/lib/postgresql/17 ;;
 keystone|python)

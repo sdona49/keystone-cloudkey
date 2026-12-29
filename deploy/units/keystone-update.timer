@@ -1,5 +1,5 @@
 [Unit]
-Description=Weekly Keystone update (Tuesday 02:00 Brisbane time)
+Description=Weekly Keystone update (Monday 16:00 UTC)
 [Timer]
 OnCalendar=Mon *-*-* 16:00:00 UTC
 RandomizedDelaySec=30min

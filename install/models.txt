@@ -1,0 +1,7 @@
+13d20ebfa8a8f63890eb2727fe4dc63009ff970f43e0f7d9d2ed999659f70c8a mobileclip2-s0/vision_model.onnx https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/99ca0cde6c76c0c56fcfeace07eb3a340ba17fc0/vision_model.onnx
+4eac03c0dde9e1ed782b91ce9e50f2819e1f062eed0f19b9d4ca72154026cfee mobileclip2-s0/text_model_quantized.onnx https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/99ca0cde6c76c0c56fcfeace07eb3a340ba17fc0/text_model_quantized.onnx
+b556ac8c99757ffb677208af34bc8c6721572114111a6e0aaf5fa69ff0b8d842 mobileclip2-s0/tokenizer.json https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/99ca0cde6c76c0c56fcfeace07eb3a340ba17fc0/tokenizer.json
+e5350bb2152eb44fa129b2438d1e39bbbf3c27accfe51cd893ce6e17d028d0b9 lpr/plate_yolox_tiny_640.onnx https://huggingface.co/faisalthaheem/open-lpr-models/resolve/aed0df35ec2891c5a90437041ebeadb592cc516b/onnx/plate_yolox_tiny_640.onnx
+8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44 lpr/cct_xs_v2_global.onnx https://github.com/ankandrew/fast-plate-ocr/releases/download/arg-plates/cct_xs_v2_global.onnx
+5e4447f50245bbd7966bd6c0fa52938c61474a04ec7def48753668a9d8b4ea3a face/det_500m.onnx https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_sc.zip
+9cc6e4a75f0e2bf0b1aed94578f144d15175f357bdc05e815e5c4a02b319eb4f face/w600k_mbf.onnx https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_sc.zip

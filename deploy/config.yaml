@@ -42,7 +42,7 @@ lpr:
   ocr_model: cct_xs_v2
   max_frames: 2
   threads: 4
-  plate_formats: []          # no US/German corrections; Australian plates are read as seen
+  plate_formats: []          # plates are read as seen; [us] or [de] adds corrections
 web:
   enabled: true
   bind_host: 127.0.0.1
