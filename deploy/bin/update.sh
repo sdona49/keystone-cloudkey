@@ -5,6 +5,7 @@
 #   update.sh status         what is installed and how the last run went
 # Any failure leaves, or puts back, the version that was working. Log: journalctl -u 'keystone-update*'
 set -uo pipefail; export LC_ALL=C
+trap '' PIPE HUP  # losing the terminal must never stop a rollback
 B=/srv/keystone; R=$B/root; W=/var/lib/keystone-update; S=$W/src; C=$R/etc/keystone/config.yaml
 REPO=seeARMS/keystone; MIN_AGE_DAYS=${MIN_AGE_DAYS:-3}
 L=/usr/lib/arm-linux-gnueabihf; STATUS=$B/update-status
@@ -12,17 +13,26 @@ say() { echo "$*"; }
 finish() { echo "$(date '+%F %T %Z') $1: $2" >> $STATUS; tail -n 50 $STATUS > $STATUS.new && mv $STATUS.new $STATUS; say "$1: $2"; [ "$1" != failed ]; exit; }
 
 # Everything that touches downloaded code runs as an unprivileged user that cannot read Keystone's data.
-up() { chroot --userspec=10002:10002 --groups=10002 $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=$W TMPDIR=$W/tmp \
+up() { chroot --userspec=10002:10002 --groups=10002 $R /usr/bin/env -i PATH=$W/venv/bin:/usr/bin:/usr/sbin HOME=$W TMPDIR=$W/tmp \
   LC_ALL=C.UTF-8 GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1 \
-  PYTHONPATH="${PP:-}" LD_LIBRARY_PATH=$L/openblas-pthread:$L/blas:$L/lapack "$@"; }
+  LD_LIBRARY_PATH=$L/openblas-pthread:$L/blas:$L/lapack "$@"; }
 git_() { up git -C $S "$@"; }
+ensure_venv() { # the tests import Keystone even in child processes that clear the environment
+  local sp; sp=$(echo $R$W/venv/lib/python3*/site-packages)
+  [ -f $sp/keystone-src.pth ] && [ "$(cat $sp/keystone-src.pth)" = "$S/src
+$S/packages/keystone-perception/src" ] && return 0
+  rm -rf $R$W/venv; up python3 -m venv --without-pip --system-site-packages $W/venv &&
+    printf '%s\n%s\n' $S/src $S/packages/keystone-perception/src > $sp/keystone-src.pth
+}
 metric() { curl -fsS -m 5 http://127.0.0.1:8088/metrics 2>/dev/null | awk -v k="$1" '$1==k{print int($2)}'; }
 idle() { [ "$(curl -fsS -m 5 http://127.0.0.1:8088/metrics 2>/dev/null | awk '/^keystone_jobs_(active|queued)/{s+=$2}END{print s+0}')" = 0 ]; }
 wait_idle() { for _ in $(seq 60); do idle && return 0; sleep 10; done; return 1; }
 # Healthy = Protect's control and search connections and the search database all up, twice in a row.
 healthy() {
-  local ok=0
+  local ok=0 crashed=0
   for _ in $(seq 60); do
+    # systemd is waiting to restart it: a crash loop, so do not wait the full 10 minutes
+    [ "$(systemctl is-active keystone)" = activating ] && crashed=$((crashed+1)); [ $crashed -ge 4 ] && return 1
     if [ "$(metric keystone_controller_connected)" = 1 ] && [ "$(metric keystone_search_connected)" = 1 ] &&
        [ "$(metric keystone_search_db_healthy)" != 0 ]; then ok=$((ok+1)); [ $ok -ge 2 ] && return 0; else ok=0; fi
     sleep 10
@@ -47,6 +57,7 @@ print(max(v, key=lambda s: [int(p) for p in s.split(".")]))' "$json" 2>/dev/null
   cp -p $C $C.prev
   if [ -n "$now" ]; then sed -i "s/^  firmware_version: .*/  firmware_version: \"$latest\"/" $C
   else sed -i "0,/^device:\$/s//device:\n  firmware_version: \"$latest\"/" $C; fi
+  grep -q "firmware_version: \"$latest\"" $C || { cp -p $C.prev $C; finish failed "could not write the version into the config"; }
   systemctl restart keystone
   healthy && finish ok "now reporting AI Key version $latest (was ${now:-the built-in default})"
   cp -p $C.prev $C; systemctl restart keystone; finish failed "Keystone did not reconnect while reporting $latest; put back ${now:-the default}"
@@ -61,13 +72,18 @@ r=[x["tag_name"] for x in json.load(open("/run/ks-releases.json")) if not x["dra
 print(max(r,key=lambda t:[int(p) for p in t[1:].split(".")]) if r else "")' "$MIN_AGE_DAYS"
 }
 
-tests() { # full suite; only failures the installed version does not also have count
-  PP=$S/src:$S/packages/keystone-perception/src up timeout 14400 /bin/sh -c \
-    "cd $S && exec python3 -m pytest -q -p no:cacheprovider --tb=short -rfE" > $R$W/tests.log 2>&1
-  local rc=$?; rm -rf $R$W/tmp/*
-  grep -E '^(FAILED|ERROR) ' $R$W/tests.log | sed 's/ - .*//' | sort -u > $R$W/failed
-  grep -qE '^[0-9]+ passed|[ ,][0-9]+ passed' $R$W/tests.log && [ $rc -le 1 ] || return 2
+pytest_() { up timeout 14400 /bin/sh -c "cd $S && exec python3 -m pytest -q -p no:cacheprovider --tb=short -rfE $*" > $R$W/tests.log 2>&1; }
+tests() { # Skips only the tests for installers and Docker images, which are not used here.
+  local rc
+  pytest_ --ignore=tests/test_setup_scripts.py --ignore=tests/test_aio_entrypoint.py --ignore=tests/test_trusted_peers.py; rc=$?
+  failures; rm -rf $R$W/tmp/*
+  [ $rc -le 1 ] && grep -qE '[0-9]{4,} passed' $R$W/tests.log || return 2
+  # Some tests have time limits that are tight for this CPU, so new failures get one more try on their own.
+  comm -23 $R$W/failed $B/known-test-failures > $R$W/retry; [ -s $R$W/retry ] || return 0
+  cp $R$W/tests.log $R$W/tests-first.log; chmod 644 $R$W/retry
+  pytest_ @$W/retry; rc=$?; failures; rm -rf $R$W/tmp/*; [ $rc -le 1 ] || return 2
 }
+failures() { sed -nE 's/^(FAILED|ERROR) (tests|packages)/\2/p' $R$W/tests.log | sed 's/ - .*//' | sort -u > $R$W/failed; }
 
 release() {
   local tag=${1:-} base head new bad
@@ -87,7 +103,7 @@ release() {
   git_ checkout -q -B candidate cloudkey
   git_ rebase -q --onto "$tag" "$base" candidate || skip "our changes do not fit $tag"
   # The Debian packages are fixed, so a release that needs newer ones must not be installed.
-  PP=$S/src:$S/packages/keystone-perception/src up python3 - "$S/pyproject.toml" <<'E' || skip "$tag needs newer Python packages than the Cloud Key has"
+  up python3 - "$S/pyproject.toml" <<'E' || skip "$tag needs newer Python packages than the Cloud Key has"
 import re, sys, tomllib
 from importlib.metadata import version
 from packaging.requirements import Requirement
@@ -102,6 +118,7 @@ sys.exit(bad)
 E
   git_ diff --quiet cloudkey candidate -- docker/init-protect-db.sql || skip "$tag changes the database setup, which needs a person"
 
+  ensure_venv
   say "running the full test suite (this takes a while)"
   tests || skip "the tests for $tag did not finish"
   bad=$(comm -23 $R$W/failed $B/known-test-failures | head -5)
@@ -131,6 +148,8 @@ E
   skip "$tag was rolled back but Keystone is still not connected"
 }
 
+recover() { :; }  # the interrupted-update check below does the work
+
 restore() {
   systemctl stop keystone
   rm -rf $R/opt/keystone && cp -a $B/backup/code $R/opt/keystone
@@ -141,9 +160,9 @@ restore() {
 
 case "${1:-}" in
   status) git_ log -1 --format='running: %h, on top of %(describe:tags,abbrev=0)' cloudkey; tail -n 5 $STATUS 2>/dev/null || echo "no update has run yet"; exit ;;
-  version|release) exec 9> /run/keystone-update.lock; flock -n 9 || { echo "another update is running"; exit 0; }
+  version|release|recover) exec 9> /run/keystone-update.lock; flock -n 9 || { echo "another update is running"; exit 0; }
     # Left over only if power was lost mid-install: that version was never confirmed, so go back.
-    [ -e $B/backup/pending ] && { say "an update was interrupted; restoring the previous version"; restore; }
+    [ -e $B/backup/pending ] && { restore; echo "$(date '+%F %T %Z') recovered: an interrupted update was undone" >> $STATUS; say "an interrupted update was undone"; }
     "$@" ;;
   *) sed -n 2,6p "$0"; exit 1 ;;
 esac

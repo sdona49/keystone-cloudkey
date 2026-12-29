@@ -1,0 +1,9 @@
+[Unit]
+Description=Undo a Keystone update that was interrupted (killed, timed out or lost power)
+ConditionPathExists=/srv/keystone/backup/pending
+After=keystone-mounts.service keystone.service
+[Service]
+Type=oneshot
+ExecStart=/srv/keystone/bin/update.sh recover
+[Install]
+WantedBy=multi-user.target

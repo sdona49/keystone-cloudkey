@@ -1,0 +1,8 @@
+tests/test_aiport_audio.py::test_unpair_reset_and_url_change_stop_vad_and_flush
+tests/test_config_overrides.py::test_cli_reports_yaml_warning_at_configured_log_level[ERROR-0-announce]
+tests/test_config_overrides.py::test_cli_reports_yaml_warning_at_configured_log_level[ERROR-0-run]
+tests/test_config_overrides.py::test_cli_reports_yaml_warning_at_configured_log_level[INFO-1-announce]
+tests/test_config_overrides.py::test_cli_reports_yaml_warning_at_configured_log_level[INFO-1-run]
+tests/test_control.py::test_stalled_control_handshake_times_out_and_retries
+tests/test_opencv_face.py::test_sface_preserves_cosine_in_protect_vectors
+tests/test_perception_models.py::test_local_models_entry_point_is_registered

@@ -1,6 +1,8 @@
 [Unit]
 Description=Install new Keystone releases with our changes, after testing them here
 After=network-online.target keystone.service
+# systemd 230 skips ExecStopPost when a oneshot is killed, so recovery is its own unit.
+OnFailure=keystone-update-recover.service
 [Service]
 Type=oneshot
 ExecStart=/srv/keystone/bin/update.sh release

@@ -13,6 +13,8 @@ Everything runs on the Cloud Key, with no other machine involved.
 - `keystone-update.timer` (weekly): takes the newest release at least 3 days old, rebases our commits, runs the test
   suite on the device, installs, and rolls back if Protect does not reconnect.
 - `keystone-update-version.timer` (daily): reports Ubiquiti's latest AI Key version, so Protect never offers one.
+- `keystone-update-recover.service`: undoes an update that was killed or lost power, at once or at the next boot.
+- `deploy/known-test-failures`: tests that already fail on this CPU. Only failures not listed there block an update.
 - `/srv/keystone/bin/update.sh status` shows the last results.
 
 The Debian packages, ncnn, pgvector and models are fixed. A release that needs newer ones is skipped.
