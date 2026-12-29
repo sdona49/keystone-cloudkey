@@ -9,7 +9,6 @@
 - **Checks:** run `bash tools/ci.sh` before you push. CI runs the same. Say what you tested on a real Cloud Key and what
   you did not, because CI has no Cloud Key.
 - **Care with `deploy/`:** devices install it from `main` every week, as root.
-- **Releases:** add a part for the new version at the top of [CHANGELOG.md](CHANGELOG.md), push it, then push the tag:
-  `git tag -a v0.1.15-cloudkey.4 -m v0.1.15-cloudkey.4 && git push origin v0.1.15-cloudkey.4`. GitHub runs the checks and
-  publishes the release with those notes. Tag `main` only: a tag on `cloudkey` would confuse the updater on devices.
+- **Releases:** add the new version at the top of [CHANGELOG.md](CHANGELOG.md) on `main`, then start **Actions > Release >
+  Run workflow**. It runs the checks, tags `main` and publishes the release with those notes.
 - **Licence:** contributions are under the [Apache License 2.0](LICENSE).

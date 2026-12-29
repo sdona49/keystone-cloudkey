@@ -1,23 +1,25 @@
 name: Release
-on:
-  push:
-    tags: ['v*-cloudkey.*']
+# Started by hand: Actions > Release > Run workflow. Tags main with the newest version in CHANGELOG.md and publishes it.
+on: workflow_dispatch
 permissions:
   contents: read
+concurrency: release
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'  # a tag on the cloudkey branch would confuse the updater on devices
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write  # to create the release
+      contents: write  # to create the tag and the release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: bash tools/ci.sh
       - run: |
-          bash tools/release_notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" --verify-tag --latest --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          tag=$(sed -n 's/^## \(v[^ ]*\).*/\1/p' CHANGELOG.md | head -1)
+          bash tools/release_notes.sh "$tag" > "$RUNNER_TEMP/notes.md"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "::error::$tag is already released; add a new version to CHANGELOG.md first"; exit 1; fi
+          gh release create "$tag" --target "$GITHUB_SHA" --latest --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
         env:
-          TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
