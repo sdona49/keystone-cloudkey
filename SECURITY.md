@@ -1,7 +1,7 @@
 # Security
 
 ## Supported versions
-Only the latest `main`, the `cloudkey` branch and the newest release files get fixes.
+Fixes go to `main` and the `cloudkey` branch, and into the next release. Older releases get none.
 
 ## Report a vulnerability
 Please do not open a public issue. Use **Security > Report a vulnerability** on this repository, which only the

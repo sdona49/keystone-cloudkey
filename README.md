@@ -75,6 +75,7 @@ Each command restarts Keystone and puts the old settings back if it does not rec
 - `deploy/`: config, systemd units and scripts installed under `/srv/keystone`.
 - `tools/`: conversion, test and benchmark scripts. [tools/BUILDING.md](tools/BUILDING.md) covers the compiled files.
 - `BENCHMARKS.md`: speed, accuracy and heat. `tools/benchmark.sh` measures your own Cloud Key.
+- `CHANGELOG.md`: what changed in each [release](https://github.com/sdona49/keystone-cloudkey/releases).
 - `licenses/`: licence texts for the compiled files in the release `binaries-1`.
 - `cloudkey` branch: Keystone's source plus our commits. Updates replay these onto each new release.
 
@@ -115,8 +116,10 @@ indexed afterwards. With
 synthetic releases: install, rollback and a killed install. The light with simulated readings, and by eye while adopted.
 The extras: downloads, conversion, and each model called through Keystone's own code on the device, with test clips and photos.
 
-Descriptions also ran on 13 real Protect events, in 15 to 90 seconds each, from the event's arrival to its sentence. It takes longest when
-speech arrives at the same time, and some of the sentences were wrong. One real 36-second speech clip took 32 seconds, with one word wrong in the test sentence.
+Descriptions also ran on 14 real Protect events, from the event's arrival to its sentence in 15 to 90 seconds, and once in
+116 when 35 seconds of speech arrived with it. Protect allows 120. Speech now waits longer for the description, which has
+not been timed on a real event yet. Some of the sentences were wrong. Two real speech clips of about 35 seconds took 24 and
+32 seconds to write down, each with one word of the test sentence wrong.
 
 Not tested: a real third-party camera, a full reinstall with the latest scripts, a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
 
