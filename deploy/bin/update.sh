@@ -67,7 +67,7 @@ pick() { # newest non-prerelease that is old enough
   curl -fsS -m 30 "https://api.github.com/repos/$REPO/releases?per_page=20" > /run/ks-releases.json || return 1
   python3 -c 'import calendar,json,re,sys,time
 old=time.time()-float(sys.argv[1])*86400
-r=[x["tag_name"] for x in json.load(open("/run/ks-releases.json")) if not x["draft"] and not x["prerelease"]
+r=[x["tag_name"] for x in json.load(open("/run/ks-releases.json",encoding="utf-8")) if not x["draft"] and not x["prerelease"]
    and re.match(r"^v\d+\.\d+\.\d+$",x["tag_name"]) and calendar.timegm(time.strptime(x["published_at"],"%Y-%m-%dT%H:%M:%SZ"))<old]
 print(max(r,key=lambda t:[int(p) for p in t[1:].split(".")]) if r else "")' "$MIN_AGE_DAYS"
 }
