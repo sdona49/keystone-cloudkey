@@ -373,7 +373,12 @@ class SemanticTagIndex:
 
     async def _build_prototypes(self, embed_batch: _IndexBatchEncoder | None) -> None:
         all_prompts = [p for prompts in _OBJECT_PROTOTYPES.values() for p in prompts]
-        arr = await self._embed_index_texts(all_prompts, 64, embed_batch)
+        cache_path = self._cache_path(all_prompts)
+        arr = await asyncio.to_thread(self._load_cache_sync, cache_path, all_prompts) if cache_path else None
+        if arr is None:
+            arr = await self._embed_index_texts(all_prompts, 64, embed_batch)
+            if cache_path:
+                await asyncio.to_thread(self._save_cache_sync, cache_path, all_prompts, arr)
         proto_mean = arr.mean(axis=0)
         centered = arr - proto_mean
         norms = np.linalg.norm(centered, axis=1, keepdims=True)

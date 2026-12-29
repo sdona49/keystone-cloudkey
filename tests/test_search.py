@@ -361,7 +361,7 @@ async def test_cold_semantic_index_builds_without_blocking_queries(
     async with asyncio.timeout(2):
         while not index.ready:
             await asyncio.sleep(0.005)
-    assert len(list(tmp_path.glob("*.npz"))) == int(cache_enabled)
+    assert len(list(tmp_path.glob("*.npz"))) == 2 * int(cache_enabled)  # tags and prototypes
     assert (await index.analyze_query("person")).used_semantic_index is True
     assert tag_batches == 1
 
@@ -665,7 +665,7 @@ async def test_semantic_index_cache_and_zero_shot_retrieval(tmp_path: Path):
     # 1. Semantic retrieval finds "eagle"/"falcon"/"bird" for "hawk" and classifies "animal".
     res_hawk = await index2.analyze_query("hawk")
     assert index2.cache_hit is True
-    assert embedder2.batch_calls == 2  # prototypes and query only
+    assert embedder2.batch_calls == 1  # query only: tags and prototypes are both cached
     hawk_tags = {t for row in res_hawk.key_tags for t in row["tags"]}
     assert res_hawk.used_semantic_index is True
     assert "eagle" in hawk_tags or "falcon" in hawk_tags or "bird" in hawk_tags
