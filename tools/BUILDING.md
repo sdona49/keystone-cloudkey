@@ -2,7 +2,7 @@
 
 The release `binaries-1` holds what Debian does not ship for 32-bit ARM, or ships too slow for this CPU. All were
 cross-compiled with GCC 15.2 for `-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard`. Build paths inside them were
-overwritten with a placeholder.
+overwritten with a placeholder. The licence texts are in [`licenses/`](../licenses).
 
 | File | Source | Licence |
 | --- | --- | --- |

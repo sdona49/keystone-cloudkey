@@ -1,0 +1,21 @@
+# Third-party material
+
+This port's own files are under the [Apache License 2.0](LICENSE). The rest keeps its own licence.
+
+| What | Source | Licence | How it is used |
+| --- | --- | --- | --- |
+| Keystone | [seeARMS/keystone](https://github.com/seeARMS/keystone) | Apache 2.0, see `NOTICE` on the `cloudkey` branch | source on the `cloudkey` branch, modified |
+| ffmpeg 7.1.2 | [FFmpeg n7.1.2](https://github.com/FFmpeg/FFmpeg/tree/n7.1.2) | [LGPL 2.1 or later](licenses/ffmpeg-LGPL-2.1.txt) | compiled, in the release `binaries-1` |
+| ncnn 20261020 | [Tencent/ncnn 20261020](https://github.com/Tencent/ncnn/tree/20261020) | [BSD 3-Clause and others](licenses/ncnn-LICENSE.txt) | compiled, in the release `binaries-1` |
+| pgvector 0.8.7 | [pgvector v0.8.7](https://github.com/pgvector/pgvector/tree/v0.8.7) | [PostgreSQL](licenses/pgvector-LICENSE.txt) | compiled, in the release `binaries-1` |
+| MobileCLIP2-S0 | [apple/ml-mobileclip](https://github.com/apple/ml-mobileclip) | [Apple, **research only**](install/models/mobileclip2-s0/LICENSE) | converted graph here, weights downloaded at install |
+| SCRFD and ArcFace faces | [deepinsight/insightface](https://github.com/deepinsight/insightface) | **non-commercial research only** | converted graphs here, weights downloaded at install |
+| Plate detector | [faisalthaheem/open-lpr-models](https://huggingface.co/faisalthaheem/open-lpr-models) | Apache 2.0 | converted graph here, weights downloaded at install |
+| Plate reader | [ankandrew/fast-plate-ocr](https://github.com/ankandrew/fast-plate-ocr) | MIT | downloaded at install |
+| Debian and Python packages | `install/debs.txt`, `install/wheels.txt` | each package's own | downloaded at install |
+
+A converted graph is a `.ncnn.param` file with a `.json` recipe that rebuilds the weights from the original download.
+No model weights are in this repository. How the compiled files were built is in [tools/BUILDING.md](tools/BUILDING.md).
+
+UniFi, UniFi Protect, Cloud Key and AI Key are Ubiquiti's names. This project is not made, supported or endorsed by
+Ubiquiti, and no Ubiquiti firmware or programs are included.
