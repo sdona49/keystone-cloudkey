@@ -15,6 +15,8 @@ curl -fsSL https://raw.githubusercontent.com/sdona49/keystone-cloudkey/main/inst
 
 4. In UniFi Protect, open **UniFi Devices** and adopt the AI Key. If it asks for a login, use `ubnt` / `ubnt`.
 5. Choose your cameras under **Settings > Intelligence**.
+6. Leave it powered on for about two hours while it prepares its word list. Searches may be slow or incomplete until
+   then, and a restart begins the list again.
 
 It downloads about 450 MB and needs 3 GB free. Run the command again if a download fails. If the last step fails, it
 switches UniFi Network back on. Remove it with `/srv/keystone/bin/uninstall.sh --yes`.

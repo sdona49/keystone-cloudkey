@@ -215,6 +215,6 @@ main() {
   say "Done"
   echo "Open UniFi Protect > UniFi Devices and adopt the AI Key at $(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')."
   echo "If it asks for a login, use ubnt / ubnt. Then choose your cameras under Settings > Intelligence."
-  echo "Search gets better over the first hour while it prepares its word list. To remove it: $B/bin/uninstall.sh --yes"
+  echo "It prepares its word list for about two hours after the first start; searches may be slow or incomplete until then. Leave it powered on: a restart begins the list again. To remove it: $B/bin/uninstall.sh --yes"
 }
 main "$@"
