@@ -1,0 +1,96 @@
+"""controller.host: auto adopts like a factory-default AI Key."""
+
+import asyncio
+
+import aiohttp
+import pytest
+from test_control import _answer_timesync, _control_fixture, _post_adopt, _wait_until
+
+from keystone.config import Config
+from keystone.control import controller_hostname
+
+
+@pytest.mark.parametrize(
+    ("entry", "host"),
+    [
+        ("192.0.2.10:7442", "192.0.2.10"),
+        ("192.0.2.10", "192.0.2.10"),
+        ("wss://console.example:7442", "console.example"),
+        ("[2001:db8::1]:7442", "2001:db8::1"),
+        ("", ""),
+        (None, ""),
+        ("[bad", ""),
+    ],
+)
+def test_controller_hostname(entry, host):
+    assert controller_hostname(entry) == host
+
+
+def test_auto_host_config(tmp_path, monkeypatch):
+    monkeypatch.setattr("keystone.config.detect_local_ip", lambda _host: "192.0.2.5")
+    cfg = Config(state_dir=tmp_path)
+    cfg.controller.host = "auto"
+    cfg.resolve_defaults()
+    assert cfg.controller.learn_host and cfg.controller.host == ""
+    assert cfg.device.advertise_ip == "192.0.2.5"
+
+    monkeypatch.setattr("keystone.config.detect_local_ip", lambda _host: "127.0.0.1")
+    offline = Config(state_dir=tmp_path)
+    offline.controller.host = "auto"
+    with pytest.raises(ValueError, match="no network address"):
+        offline.resolve_defaults()
+
+    aiport = Config(state_dir=tmp_path)
+    aiport.controller.host = "auto"
+    aiport.aiport.enabled = True
+    with pytest.raises(ValueError, match="AI Key only"):
+        aiport.resolve_defaults()
+
+
+async def test_first_console_to_adopt_is_learned_and_then_kept(tmp_path):
+    adopted = asyncio.Event()
+    learned = []
+
+    async def ws_handler(request):
+        ws = aiohttp.web.WebSocketResponse()
+        await ws.prepare(request)
+        await _answer_timesync(ws)
+        adopted.set()
+        async for _ in ws:
+            pass
+        return ws
+
+    async def on_learned(fingerprint):
+        learned.append(fingerprint)
+
+    async with _control_fixture(tmp_path, ws_handler) as (ctrl, cfg):
+        real_pin, ctrl.expected_fingerprint = ctrl.expected_fingerprint, "0" * 64
+        ctrl.on_controller_learned = on_learned
+        cfg.controller.learn_host, cfg.controller.host = True, ""
+        # Pins left by an earlier console must not block a new one.
+        (cfg.state_dir / "controller-control.sha256").write_text("1" * 64)
+        (cfg.state_dir / "controller-search.sha256").write_text("1" * 64)
+        await ctrl.start()
+
+        assert await _post_adopt(cfg, token="first") == 200
+        await asyncio.wait_for(adopted.wait(), timeout=5)
+        await _wait_until(lambda: ctrl.store.adopted)
+        assert cfg.controller.host == ctrl.store.controller_host == "127.0.0.1"
+        assert learned == [real_pin]
+        assert not (cfg.state_dir / "controller-search.sha256").exists()
+
+        # Once adopted, only that console may talk to it.
+        cfg.controller.host = "192.0.2.10"
+        assert await _post_adopt(cfg, token="other") == 403
+        assert await _post_adopt(cfg, token="other", path="/api/readopt") == 403
+
+
+async def test_unreachable_console_leaves_the_device_adoptable(tmp_path):
+    async def ws_handler(request):
+        raise AssertionError("must not connect")
+
+    async with _control_fixture(tmp_path, ws_handler) as (ctrl, cfg):
+        cfg.controller.learn_host, cfg.controller.host = True, ""
+        cfg.controller.control_port = 1  # nothing listens here
+        assert await _post_adopt(cfg, token="t") == 400
+        assert cfg.controller.host == "" and "management" not in ctrl.store.state

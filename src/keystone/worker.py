@@ -3167,16 +3167,26 @@ class WorkerService:
             "captionsSkipped": dict(self._captions_skipped),
         }
 
-    async def start(self) -> None:
-        if self._tasks:
-            return
-        self._session = aiohttp.ClientSession(
+    def _new_session(self) -> aiohttp.ClientSession:
+        return aiohttp.ClientSession(
             connector=PinnedTCPConnector(
                 ssl_context=self.client_ssl_context,
                 expected_fingerprint=self.media_fingerprint,
             ),
             timeout=aiohttp.ClientTimeout(total=90, sock_connect=15),
         )
+
+    async def repin(self, media_fingerprint: str) -> None:
+        """Trust the console that has just adopted this device."""
+        self.media_fingerprint = media_fingerprint
+        if self._session is not None:
+            old, self._session = self._session, self._new_session()
+            await old.close()
+
+    async def start(self) -> None:
+        if self._tasks:
+            return
+        self._session = self._new_session()
         if self.lpr_reader is not None:
             self.lpr_reader.start()
         worker_count = max(2, self.config.vision.max_concurrency + 1)

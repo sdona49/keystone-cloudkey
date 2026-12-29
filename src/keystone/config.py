@@ -130,7 +130,7 @@ PROTECT_RETRO_BUDGET_PER_PROCESSOR = 50
 
 @dataclass
 class ControllerConfig:
-    host: str = "192.168.1.1"
+    host: str = "192.168.1.1"  # "auto": learn it from the console that adopts this AI Key
     control_port: int = 7442
     search_port: int = 7443
     media_port: int = 7444
@@ -142,6 +142,7 @@ class ControllerConfig:
     api_key: str = field(default="", repr=False)  # Optional Protect integration API key for camera names
     api_fingerprint: str = ""  # UniFi OS HTTPS (443) can use a different cert from Protect
     media_max_bytes: int = 256 * 1024 * 1024
+    learn_host: bool = field(default=False, init=False)  # Set by host: auto
 
 
 @dataclass
@@ -711,8 +712,16 @@ class Config:
         self.state_dir = Path(self.state_dir).expanduser().resolve()
         if not self.ffmpeg_path:
             self.ffmpeg_path = resolve_tool("ffmpeg") or "/usr/bin/ffmpeg"
+        if self.controller.host.strip().lower() == "auto":
+            if self.aiport.enabled or not self.device.enabled:
+                raise ValueError("controller.host: auto supports the AI Key only, not the AI Port")
+            self.controller.learn_host = True
+            self.controller.host = ""
         if not self.device.advertise_ip:
-            self.device.advertise_ip = detect_local_ip(self.controller.host)
+            # Without a known console, any routed address reveals the LAN IP; nothing is sent.
+            self.device.advertise_ip = detect_local_ip(self.controller.host or "192.0.2.1")
+            if self.controller.learn_host and self.device.advertise_ip.startswith("127."):
+                raise ValueError("no network address yet; cannot advertise this AI Key")
         if self.device.mac:
             self.device.mac = normalize_mac(self.device.mac)
         if self.aiport.mac:

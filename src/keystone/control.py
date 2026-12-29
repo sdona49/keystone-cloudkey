@@ -16,6 +16,7 @@ import time
 from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 from aiohttp import web
@@ -25,6 +26,7 @@ from .auth import (
     hash_password_sync,
     is_controller_peer,
     matches_controller_hosts,
+    normalize_ip,
     resolve_controller_ips,
     verify_credential_sync,
 )
@@ -38,7 +40,7 @@ from .config import (
 )
 from .macos_metrics import memory_percent
 from .postgres import build_psql_command, run_psql
-from .tls import PinnedTCPConnector
+from .tls import PinnedTCPConnector, load_or_pin_fingerprint
 from .ucp4 import (
     MAX_RECORD_BYTES,
     UCP4Error,
@@ -117,6 +119,17 @@ async def join_cancelled_task(task: asyncio.Task[Any]) -> None:
             raise
 
 
+def controller_hostname(entry: Any) -> str:
+    """Return the host part of one Protect ``hosts`` entry, or "" if it is unusable."""
+    if not isinstance(entry, str) or not entry.strip():
+        return ""
+    raw = entry.strip()
+    try:
+        return urlsplit(raw if "://" in raw else f"wss://{raw}").hostname or ""
+    except ValueError:
+        return ""
+
+
 class DeviceStateStore:
     """Atomic JSON persistence for MAC identity, adoption status, and rotated credentials."""
 
@@ -163,6 +176,12 @@ class DeviceStateStore:
     @property
     def adopted(self) -> bool:
         return bool(self.state.get("adopted", False))
+
+    @property
+    def controller_host(self) -> str:
+        """Host of the console that adopted (or is adopting) this device, if any."""
+        hosts = (self.state.get("management") or {}).get("hosts") or [""]
+        return controller_hostname(hosts[0])
 
     @property
     def timezone(self) -> str:
@@ -225,6 +244,7 @@ class ControlService:
         on_adopted: Callable[[], Awaitable[None]] | None = None,
         on_reset: Callable[[], Awaitable[None]] | None = None,
         on_reset_notify: Callable[[], None] | None = None,
+        on_controller_learned: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self.config = config
         self.store = store
@@ -235,6 +255,7 @@ class ControlService:
         self.on_adopted = on_adopted
         self.on_reset = on_reset
         self.on_reset_notify = on_reset_notify
+        self.on_controller_learned = on_controller_learned
 
         self._started_at = time.monotonic()
         self._lock = asyncio.Lock()
@@ -471,7 +492,8 @@ class ControlService:
     async def _http_adopt(self, request: web.Request) -> web.Response:
         controller = self.config.controller
         controller_ips = await asyncio.to_thread(resolve_controller_ips, controller.host)
-        if not is_controller_peer(
+        # Like a factory-default AI Key, host: auto lets any console adopt until one has.
+        if not (controller.learn_host and not self.store.adopted) and not is_controller_peer(
             request.remote, controller.host, controller.trusted_peers, controller_ips=controller_ips
         ):
             LOG.warning(
@@ -523,7 +545,11 @@ class ControlService:
                 LOG.warning("Rejected %s from %s: missing adoption hosts list", request.path, request.remote)
                 return web.json_response({"error": "Adoption hosts list required"}, status=400)
 
-            if not matches_controller_hosts(
+            if controller.learn_host and not self.store.adopted:
+                if not await self._learn_controller(hosts, request.remote):
+                    LOG.warning("Rejected %s: no reachable console in %r", request.path, hosts)
+                    return web.json_response({"error": "Controller unreachable"}, status=400)
+            elif not matches_controller_hosts(
                 hosts,
                 controller.host,
                 controller.control_port,
@@ -556,6 +582,49 @@ class ControlService:
             await ws_to_close.close()
         return web.json_response({"status": "ok"})
 
+    async def _learn_controller(self, hosts: list[Any], remote: str | None) -> bool:
+        """Point this device at the adopting console and pin its certificate."""
+        controller = self.config.controller
+        names = [name for entry in hosts if (name := controller_hostname(entry))]
+        # A console lists every address it has; the one that reached us is the best choice.
+        names.sort(key=lambda name: normalize_ip(name) != normalize_ip(remote))
+        for name in dict.fromkeys(names):
+            for channel in ("control", "search"):
+                for suffix in ("sha256", "pem"):
+                    (self.config.state_dir / f"controller-{channel}.{suffix}").unlink(missing_ok=True)
+            try:
+                fingerprint, _ = await asyncio.to_thread(
+                    load_or_pin_fingerprint,
+                    self.config.state_dir,
+                    "control",
+                    name,
+                    controller.control_port,
+                    auto_pin=controller.auto_pin_tls,
+                )
+            except (OSError, ValueError) as exc:
+                LOG.info("Adopting console is not reachable at %s: %s", name, exc)
+                continue
+            controller.host = name
+            self.expected_fingerprint = fingerprint
+            if self._session is not None:
+                old, self._session = self._session, self._new_session()
+                await old.close()
+            if self.on_controller_learned is not None:
+                await self.on_controller_learned(fingerprint)
+            LOG.info("Learned Protect console address %s from its adoption request", name)
+            return True
+        return False
+
+    def _new_session(self) -> aiohttp.ClientSession:
+        connector = PinnedTCPConnector(
+            ssl_context=self.client_ssl_context,
+            expected_fingerprint=self.expected_fingerprint,
+        )
+        return aiohttp.ClientSession(
+            connector=connector,
+            timeout=aiohttp.ClientTimeout(total=None, sock_connect=15),
+        )
+
     def _ws_headers(self) -> dict[str, str]:
         headers = {
             "x-ident": self.store.mac,
@@ -576,14 +645,7 @@ class ControlService:
             return
         self._stopping = False
         self._reannounce = False
-        connector = PinnedTCPConnector(
-            ssl_context=self.client_ssl_context,
-            expected_fingerprint=self.expected_fingerprint,
-        )
-        self._session = aiohttp.ClientSession(
-            connector=connector,
-            timeout=aiohttp.ClientTimeout(total=None, sock_connect=15),
-        )
+        self._session = self._new_session()
         self._task = asyncio.create_task(self._run_loop(), name="keystone-control")
 
     async def stop(self) -> None:

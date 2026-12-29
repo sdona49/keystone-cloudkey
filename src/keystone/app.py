@@ -6,6 +6,7 @@ import asyncio
 import errno
 import logging
 import os
+import signal
 from typing import Any
 
 from aiohttp import web
@@ -365,16 +366,21 @@ class KeystoneRuntime:
 
         # Pin controller TLS fingerprints (control/media share :7442/:7444; search :7443 may differ)
         controller = self.config.controller
+        if controller.learn_host and self.store is not None:
+            controller.host = self.store.controller_host
         try:
-            control_fp, _ = await asyncio.to_thread(
-                load_or_pin_fingerprint,
-                self.config.state_dir,
-                "control",
-                controller.host,
-                controller.control_port,
-                configured_fingerprint=controller.control_fingerprint,
-                auto_pin=controller.auto_pin_tls,
-            )
+            if controller.learn_host and not controller.host:
+                control_fp = "0" * 64  # Matches no certificate; adoption replaces it.
+            else:
+                control_fp, _ = await asyncio.to_thread(
+                    load_or_pin_fingerprint,
+                    self.config.state_dir,
+                    "control",
+                    controller.host,
+                    controller.control_port,
+                    configured_fingerprint=controller.control_fingerprint,
+                    auto_pin=controller.auto_pin_tls,
+                )
         except PeerCertificateError as exc:
             endpoint = format_endpoint(controller.host, controller.control_port)
             reason = str(exc.__cause__ or exc)
@@ -407,6 +413,8 @@ class KeystoneRuntime:
             )
             if self.config.embeddings.enabled:
                 try:
+                    if not controller.host:
+                        raise ValueError("not adopted yet")
                     search_fp, _ = await asyncio.to_thread(
                         load_or_pin_fingerprint,
                         self.config.state_dir,
@@ -502,12 +510,25 @@ class KeystoneRuntime:
                     await self.search.start()
 
             def _on_reset_notify() -> None:
-                if self.discovery is not None:
+                if controller.learn_host:
+                    # The service manager erases the state when it sees this file, then starts
+                    # Keystone again as a factory-default device.
+                    (self.config.state_dir / "factory-reset").touch()
+                    os.kill(os.getpid(), signal.SIGTERM)
+                elif self.discovery is not None:
                     self.discovery.ensure_unicast_announce_loop()
 
             async def _on_reset() -> None:
                 if self.search is not None:
                     await self.search.stop()
+
+            async def _on_controller_learned(fingerprint: str) -> None:
+                if self.search is not None:
+                    await self.search.stop()
+                    self.search.search_fingerprint = None
+                    self.search.media_fingerprint = fingerprint
+                if self.worker is not None:
+                    await self.worker.repin(fingerprint)
 
             self.control = ControlService(
                 self.config,
@@ -519,6 +540,7 @@ class KeystoneRuntime:
                 on_adopted=_on_adopted,
                 on_reset=_on_reset,
                 on_reset_notify=_on_reset_notify,
+                on_controller_learned=_on_controller_learned,
             )
 
             if self.worker.animal_reid is not None:
