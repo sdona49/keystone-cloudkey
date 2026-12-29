@@ -7,7 +7,7 @@ printf '#!/bin/bash\nexit 0\n' > $T/stub/sleep; chmod +x $T/stub/*
 fresh() { rm -rf $T/ks/* $T/log; mkdir -p $T/ks; cp -r $D/bin $D/units $D/known-test-failures $T/ks/; cp $D/setup-pg.sh $T/ks/bin/; : > $T/log; }
 pack() { rm -rf $T/pkg/x; mkdir -p $T/pkg/x; cp -r $D $T/pkg/x/deploy; eval "$1"; tar -C $T/pkg -czf $T/port.tgz x; }
 lib() { sed -e '/^case "${1:-}" in/,$d' -e "s#B=/srv/keystone;#B=$T/ks;#" -e "s#/etc/systemd/system/#$T/sys/#g" -e "s#/run/keystone-port#$T/new#" -e 's#exec $B/bin/update.sh release "$@"#echo HANDED-OVER; exit 0#' $D/bin/update.sh > $T/lib.sh; }
-go() { ( PATH=$T/stub:$PATH; export PORT_SRC=file://$T/port.tgz; . $T/lib.sh; eval "healthy() { $1; }; wait_idle() { :; }"; scripts; echo "continued with the old updater" ) 2>&1; echo "   restarts: $(grep -c restart $T/log) skip: $(cat $T/ks/update-skip 2>/dev/null)"; }
+go() { ( PATH=$T/stub:$PATH; export PORT_SRC=file://$T/port.tgz; . $T/lib.sh; eval "healthy() { $1; }; wait_idle() { :; }"; scripts; echo "continued with the old updater" ) 2>&1; echo "   restarts: $(grep -c 'restart keystone$' $T/log) skip: $(cat $T/ks/update-skip 2>/dev/null)"; }
 lib
 echo "1 unchanged";              fresh; pack true; go true
 echo "2 file dropped upstream";  fresh; pack 'rm $T/pkg/x/deploy/bin/clock.sh'; go true
