@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
 from .config import normalize_camera_id
 from .enhancer import enhance_plate_crop, laplacian_variance
+from .ncnn_runtime import NCNN_PROVIDER
 from .ort_runtime import create_onnx_session, session_provider_label
 
 LOG = logging.getLogger(__name__)
@@ -1044,6 +1045,7 @@ class LicensePlateRecognizer:
         self._det_session: Any = None
         self._ocr_session: Any = None
         self._det_input = "images"
+        self._det_size = self.detector_spec.input_size
         self._ocr_input = "input"
         self._grids: np.ndarray | None = None
         self._strides: np.ndarray | None = None
@@ -1122,6 +1124,8 @@ class LicensePlateRecognizer:
         if len(det_inputs) != 1 or len(ocr_inputs) != 1:
             raise RuntimeError("Unexpected LPR model inputs")
         self._det_input = det_inputs[0].name
+        if getattr(det, "provider", "") and det.get_providers() == [NCNN_PROVIDER]:  # ncnn models may be converted at a smaller size
+            self._det_size = det_inputs[0].shape[-1]
         self._ocr_input = ocr_inputs[0].name
         if not self.detector_spec.decoded:
             from .aiport_detector import _build_yolox_grids
@@ -1153,7 +1157,7 @@ class LicensePlateRecognizer:
 
     def _detect_plates_raw(self, rgb: Image.Image) -> list[tuple[tuple[float, float, float, float], float]]:
         """Run the plate detector on an RGB crop; return ((x1,y1,x2,y2) in crop px, score)."""
-        size = self.detector_spec.input_size
+        size = self._det_size
         w, h = rgb.size
         ratio = min(size / w, size / h)
         nw, nh = max(1, int(round(w * ratio))), max(1, int(round(h * ratio)))

@@ -30,6 +30,7 @@ from keystone_perception.onnx_models import _cpu_isa, _probe_run
 
 from .hw_probe import probe_vaapi_device as probe_vaapi_device
 from .hw_probe import probe_videotoolbox as probe_videotoolbox
+from .ncnn_runtime import NcnnSession, ncnn_files
 
 if TYPE_CHECKING:
     from .config import AccelerationConfig
@@ -1315,9 +1316,15 @@ def create_onnx_session(
     fallback_reason = None
 
     def create_cpu() -> Any:
-        return _cached_session(
+        session = _cached_session(
             ort, Path(model_path), n_threads, graph_cache_dir, allow_spinning=allow_spinning, providers=[CPU_EP]
         )
+        if files := ncnn_files(Path(model_path)):
+            try:
+                return NcnnSession(files, session, threads=n_threads)
+            except Exception as exc:
+                LOG.warning("ncnn is unusable for %s: %s; using ONNX Runtime", tag, exc)
+        return session
 
     def try_accelerated(
         ep: str, options: Callable[[], dict[str, str]], *, usable: bool = True
