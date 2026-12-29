@@ -94,3 +94,28 @@ async def test_unreachable_console_leaves_the_device_adoptable(tmp_path):
         cfg.controller.control_port = 1  # nothing listens here
         assert await _post_adopt(cfg, token="t") == 400
         assert cfg.controller.host == "" and "management" not in ctrl.store.state
+
+
+async def test_old_console_polling_cannot_block_adoption(tmp_path):
+    """After a button reset the old console keeps polling with its old password."""
+
+    async def ws_handler(request):
+        ws = aiohttp.web.WebSocketResponse()
+        await ws.prepare(request)
+        await _answer_timesync(ws)
+        async for _ in ws:
+            pass
+        return ws
+
+    async with _control_fixture(tmp_path, ws_handler) as (ctrl, cfg):
+        cfg.controller.learn_host, cfg.controller.host = True, ""
+        await ctrl.start()
+        for _ in range(8):
+            ctrl._auth_limiter.record_failure("127.0.0.1")
+        assert await _post_adopt(cfg, token="t") == 200
+        await _wait_until(lambda: ctrl.store.adopted)
+
+        # Once adopted, password guessing is limited as before.
+        for _ in range(8):
+            ctrl._auth_limiter.record_failure("127.0.0.1")
+        assert await _post_adopt(cfg, token="t") == 429

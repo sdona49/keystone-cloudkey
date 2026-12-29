@@ -444,6 +444,10 @@ class ControlService:
         async with self._lock:
             stored_cred, adopted = self._credential_snapshot()
             epoch = self._state_epoch
+        if self.config.controller.learn_host and not adopted:
+            # The factory password is public, so backoff protects nothing here. It would only
+            # block Adopt while the previous console keeps polling with its old password.
+            self._auth_limiter.record_success(request.remote)
         matched, retry_after = await self._auth_limiter.verify_password(
             request.remote,
             body.get("username"),
