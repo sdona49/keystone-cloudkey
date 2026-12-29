@@ -105,6 +105,28 @@ class SearchService:
             )
         return self._session
 
+    def _new_media_session(self) -> aiohttp.ClientSession:
+        return aiohttp.ClientSession(
+            connector=PinnedTCPConnector(
+                ssl_context=self.client_ssl_context,
+                expected_fingerprint=self.media_fingerprint,
+            ),
+            timeout=aiohttp.ClientTimeout(total=20),
+        )
+
+    async def repin(self, media_fingerprint: str) -> None:
+        """Trust the console that has just adopted this device, without stopping the index build."""
+        async with self._lifecycle_lock:
+            self.search_fingerprint = None  # The search loop pins it on its first connection.
+            self.media_fingerprint = media_fingerprint
+            old = (self._session, self._media_session)
+            self._session = None
+            if self._media_session is not None:
+                self._media_session = self._new_media_session()
+            for session in old:
+                if session is not None:
+                    await session.close()
+
     async def _infer[T](self, run: Callable[[], Coroutine[Any, Any, T]]) -> T:
         async with self._inference_lock:
             if isinstance(self.embedder, OllamaTextEmbedder):
@@ -143,13 +165,7 @@ class SearchService:
             self._stopping = False
             if self.search_fingerprint is not None:
                 self._ensure_search_session()
-            self._media_session = aiohttp.ClientSession(
-                connector=PinnedTCPConnector(
-                    ssl_context=self.client_ssl_context,
-                    expected_fingerprint=self.media_fingerprint,
-                ),
-                timeout=aiohttp.ClientTimeout(total=20),
-            )
+            self._media_session = self._new_media_session()
             if self.semantic_index.supports_semantic and not getattr(
                 self.embedder, "lazy_text_model", False
             ):

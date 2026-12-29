@@ -119,3 +119,29 @@ async def test_old_console_polling_cannot_block_adoption(tmp_path):
         for _ in range(8):
             ctrl._auth_limiter.record_failure("127.0.0.1")
         assert await _post_adopt(cfg, token="t") == 429
+
+
+async def test_repin_keeps_the_index_build_running(tmp_path):
+    """A new device is adopted while it still builds its word index, which takes many minutes."""
+    from types import SimpleNamespace
+
+    from keystone.search import SearchService
+
+    search = SearchService.__new__(SearchService)
+    search.config = Config(state_dir=tmp_path)
+    search.client_ssl_context = None
+    search.search_fingerprint, search.media_fingerprint = "1" * 64, "1" * 64
+    search._lifecycle_lock = asyncio.Lock()
+    old_search, old_media = aiohttp.ClientSession(), aiohttp.ClientSession()
+    search._session, search._media_session = old_search, old_media
+    search._warmup_task = build = asyncio.create_task(asyncio.sleep(60))
+    search.semantic_index = SimpleNamespace()
+    try:
+        await asyncio.wait_for(search.repin("2" * 64), timeout=1)
+        assert not build.done()
+        assert old_search.closed and old_media.closed
+        assert search._session is None and not search._media_session.closed
+        assert search.search_fingerprint is None and search.media_fingerprint == "2" * 64
+    finally:
+        build.cancel()
+        await search._media_session.close()

@@ -524,9 +524,7 @@ class KeystoneRuntime:
 
             async def _on_controller_learned(fingerprint: str) -> None:
                 if self.search is not None:
-                    await self.search.stop()
-                    self.search.search_fingerprint = None
-                    self.search.media_fingerprint = fingerprint
+                    await self.search.repin(fingerprint)
                 if self.worker is not None:
                     await self.worker.repin(fingerprint)
 
