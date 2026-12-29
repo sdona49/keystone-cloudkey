@@ -1,0 +1,93 @@
+# Benchmarks
+
+Measured on one UniFi Cloud Key Gen1 (MediaTek MT7623, four Cortex-A7 cores, 2 GB memory) on 28 and 29 December 2026,
+with Keystone 0.1.15. Yours will differ with room temperature and what the cameras see.
+
+## In short
+- A camera event takes about 7 seconds with one object in it and 20 seconds with eight.
+- A search takes 2 to 4 seconds, plus Protect's own lookup. The first search after a restart is slower.
+- One picture takes 0.7 seconds instead of the 27.6 that Keystone's standard search model needs on this device.
+
+## Whole events and searches
+As installed, at 1.04 GHz, with search, faces and plates on, against a simulated Protect console:
+
+| Test | Time |
+| --- | --- |
+| Event with 1 object | 6.6 s |
+| Event with 4 objects | 15.1 s |
+| Event with 8 objects | 20.0 s |
+| First search after a restart | 7.5 s |
+| Later searches | 2.0 to 3.7 s |
+
+Four real events from Protect took 4.3, 9.5 and 11.6 seconds, and 41.6 for the first one after a restart. That is too
+few to give an average.
+
+## Each model
+The middle result of three runs of `tools/benchmark.sh`, at 1.04 GHz with Keystone running. They agreed within 10%,
+except for one 7.2 s on the first line's ONNX Runtime test:
+
+| Model | As installed | Picture or text | Same model on ONNX Runtime |
+| --- | --- | --- | --- |
+| Picture to search vector (MobileCLIP2-S0) | **0.70 s** (ncnn) | 192x192 | 3.3 s, at 256x256 |
+| Find faces (SCRFD 500M) | **0.11 s** (ncnn) | 320x320 | 0.31 s |
+| Recognise one face (ArcFace MobileFaceNet) | **0.24 s** (ncnn) | 112x112 | 0.51 s |
+| Find licence plates (YOLOX tiny) | **0.98 s** (ncnn) | 416x416 | 2.6 s |
+| Read one plate (CCT XS) | **0.15 s** (ONNX Runtime) | 128x64 | same |
+| Search text to vector (MobileCLIP2-S0) | **1.0 s** (ONNX Runtime) | 77 tokens | same |
+
+[ncnn](https://github.com/Tencent/ncnn) and ONNX Runtime are the two programs that can run these models. This port uses
+ncnn where it is faster. The search model's original file only accepts 256x256 pictures, so part of its gain comes from
+the smaller picture.
+
+A search through 20,000 stored vectors without an index took 2.1 s. Keystone used 424 MB of memory and the database 68 to
+134 MB. About 1.4 GB stayed free.
+
+## Why this search model
+Keystone's standard model is too slow here, so the port uses Apple's smaller MobileCLIP2-S0. The accuracy test looks for
+the right photo among 500 from COCO val2017, using one caption for each. Times are at Ubiquiti's stock 747.5 MHz.
+
+| Model and picture size | One picture | Right photo first | In the top 5 |
+| --- | --- | --- | --- |
+| CLIP ViT-L/14 (uint8), 224x224, Keystone's standard | 27.6 s | 65% | 89% |
+| MobileCLIP2-S0, 256x256 | 1.7 s | 69% | 94% |
+| MobileCLIP2-S0, 224x224 | 1.3 s | 68% | 94% |
+| **MobileCLIP2-S0, 192x192, used here** | **1.0 s** | **63%** | **90%** |
+| MobileCLIP2-S0, 160x160 | 0.7 s | 58% | 86% |
+| MobileCLIP2-S0, 128x128 | 0.4 s | 52% | 82% |
+
+These are everyday photos with written captions, not camera footage, so they compare the models. They do not predict how
+well a search finds your events.
+
+## CPU speed and heat
+Ubiquiti runs this CPU at 747.5 MHz and the port runs it at 1.04 GHz. The firmware does not slow the CPU down when it
+gets hot, so `keystone-clock.service` does: back to 747.5 MHz at 85 °C, and up again at 75 °C. This test ran without it:
+
+| Clock | One picture | Hottest, one busy event a minute | Hottest, non-stop load |
+| --- | --- | --- | --- |
+| 747.5 MHz, Ubiquiti's setting | 0.98 s | 78 °C | 83 °C after 12 minutes |
+| **1.04 GHz, used here** | **0.72 s** | **81 °C** | **93 °C after 15 minutes** |
+| 1.196 GHz | 0.64 s | 85 °C | not tested |
+| 1.3 GHz | not measured | not tested | 90 °C, stopped by the test's 85 °C limit |
+
+There were no wrong results or kernel errors at any speed that finished. A hot room will push the temperatures up.
+
+## What does not fit
+- **Third-party camera detection:** one frame takes about 1.3 s at stock speed, and decoding one 1080p stream at 15
+  frames a second uses nearly the whole CPU.
+- **Speech-to-text:** the first stage of the smallest Whisper model alone takes over 13 s for 30 s of audio.
+- **Written descriptions:** these need a vision model on another machine.
+
+## Run it yourself
+On a Cloud Key with this port installed, as root:
+
+```sh
+curl -fsSL https://github.com/sdona49/keystone-cloudkey/archive/refs/heads/main.tar.gz | tar -xz -C /tmp
+bash /tmp/keystone-cloudkey-main/tools/benchmark.sh
+```
+
+It takes about 4 minutes and changes nothing. Keystone keeps running, but it answers more slowly meanwhile. Every run
+measures the models, a search over 20,000 stored vectors, memory and temperature.
+
+The other tests used `tools/quality.py` (accuracy), `tools/clock2.sh` (speed and heat), `tools/run_e2e.sh` with
+`tools/e2e.py` (whole events) and `tools/bench.py` with `tools/nbench.cpp` (single models). They were written for the
+porting work and need test files that are not in this repository.

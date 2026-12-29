@@ -4,7 +4,8 @@
 
 Turns a UniFi Cloud Key Gen1 (UC-CK) into a virtual AI Key for UniFi Protect, using
 [Keystone](https://github.com/seeARMS/keystone). Search, faces and licence plates work. Written descriptions and
-speech-to-text do not: the hardware is too slow. Not made, supported or endorsed by Ubiquiti.
+speech-to-text do not: the hardware is too slow. [BENCHMARKS.md](BENCHMARKS.md) has the measured speeds.
+Not made, supported or endorsed by Ubiquiti.
 
 **Before you install:** this switches UniFi Network off on the Cloud Key, runs as root, updates itself from this
 repository every week, and may void Ubiquiti's support for the device. It has been tested on one Cloud Key.
@@ -49,6 +50,7 @@ downloads them from their original sources and asks you to accept that you are r
 - `install.sh`, `install/`: the installer, and the checksums of everything it downloads.
 - `deploy/`: config, systemd units and scripts installed under `/srv/keystone`.
 - `tools/`: conversion, test and benchmark scripts. [tools/BUILDING.md](tools/BUILDING.md) covers the compiled files.
+- `BENCHMARKS.md`: speed, accuracy and heat. `tools/benchmark.sh` measures your own Cloud Key.
 - `licenses/`: licence texts for the compiled files in the release `binaries-1`.
 - `cloudkey` branch: Keystone's source plus our commits. Updates replay these onto each new release.
 
