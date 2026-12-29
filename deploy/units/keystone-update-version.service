@@ -1,0 +1,6 @@
+[Unit]
+Description=Report Ubiquiti's latest AI Key version to Protect
+After=network-online.target keystone.service
+[Service]
+Type=oneshot
+ExecStart=/srv/keystone/bin/update.sh version

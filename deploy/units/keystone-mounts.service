@@ -1,0 +1,8 @@
+[Unit]
+Description=Private mounts for Keystone
+RequiresMountsFor=/srv/keystone
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/srv/keystone/bin/mounts.sh up
+ExecStop=/srv/keystone/bin/mounts.sh down

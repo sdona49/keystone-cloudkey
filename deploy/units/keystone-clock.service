@@ -1,0 +1,12 @@
+[Unit]
+Description=CPU clock with temperature guard (1.04 GHz, 747.5 MHz when hot)
+After=cpufrequtils.service loadcpufreq.service
+RequiresMountsFor=/srv/keystone
+[Service]
+ExecStart=/srv/keystone/bin/clock.sh
+ExecStopPost=/srv/keystone/bin/clock.sh stop
+Restart=always
+RestartSec=2
+OOMScoreAdjust=-900
+[Install]
+WantedBy=multi-user.target

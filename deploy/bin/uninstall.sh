@@ -1,0 +1,9 @@
+#!/bin/bash
+# Remove Keystone and bring UniFi Network back. Deletes Keystone's search database and face data.
+[ "$1" = --yes ] || { echo "This deletes Keystone and its data. Run: $0 --yes"; exit 1; }
+systemctl disable --now keystone-update.timer keystone-update-version.timer; systemctl stop keystone-update keystone-update-version
+systemctl disable --now keystone keystone-postgres keystone-mounts keystone-clock
+/srv/keystone/bin/clock.sh stop; /srv/keystone/bin/mounts.sh down
+grep -q /srv/keystone /proc/mounts && { echo "Still mounted, nothing deleted:"; grep /srv/keystone /proc/mounts; exit 1; }
+rm -f /etc/systemd/system/keystone{,-postgres,-mounts,-clock,-update,-update-version}.service /etc/systemd/system/keystone-update{,-version}.timer; systemctl unmask unifi; systemctl daemon-reload
+cd / && rm -rf --one-file-system /srv/keystone; systemctl start unifi; systemctl is-active unifi

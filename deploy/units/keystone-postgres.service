@@ -1,0 +1,13 @@
+[Unit]
+Description=PostgreSQL search database for Keystone
+Requires=keystone-mounts.service
+After=keystone-mounts.service network.target
+[Service]
+ExecStart=/srv/keystone/bin/run.sh postgres
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=120
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

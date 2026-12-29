@@ -1,0 +1,10 @@
+[Unit]
+Description=Install new Keystone releases with our changes, after testing them here
+After=network-online.target keystone.service
+[Service]
+Type=oneshot
+ExecStart=/srv/keystone/bin/update.sh release
+Nice=19
+MemoryLimit=1000M
+OOMScoreAdjust=900
+TimeoutStartSec=6h

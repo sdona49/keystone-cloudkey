@@ -1,0 +1,17 @@
+[Unit]
+Description=Keystone, a virtual AI Key for UniFi Protect (unofficial 32-bit port)
+Requires=keystone-mounts.service
+Wants=keystone-postgres.service network-online.target
+After=keystone-mounts.service keystone-postgres.service network-online.target
+Conflicts=unifi.service
+[Service]
+ExecStart=/srv/keystone/bin/run.sh keystone run
+KillMode=mixed
+TimeoutStopSec=60
+Restart=always
+RestartSec=10
+Nice=5
+MemoryLimit=1300M
+OOMScoreAdjust=500
+[Install]
+WantedBy=multi-user.target

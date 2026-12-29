@@ -1,0 +1,48 @@
+# Keystone on a UniFi Cloud Key Gen1: search, faces and plates. Restart with: systemctl restart keystone
+state_dir: /var/lib/keystone
+log_level: INFO
+ffmpeg_path: /opt/ffmpeg
+controller:
+  host: 192.0.2.1  # your Protect console
+  media_max_bytes: 134217728
+device:
+  hostname: keystone
+  sync_postgres_password: true
+  psql_path: /usr/lib/postgresql/17/bin/psql
+  postgres_admin_url: "postgresql:///postgres?host=/run/postgresql"
+aiport:
+  enabled: false
+vision:
+  provider: disabled
+  max_frames: 1               # captions are off; each extra frame costs 3-7 s of video decoding
+stt:
+  enabled: false
+enhance:
+  enabled: false
+animal_reid:
+  enabled: false
+embeddings:
+  model: mobileclip2-s0
+  auto_download: false
+  lazy_text_model: false
+  reverification: false      # its thresholds were tuned for the larger CLIP model
+  threads: 4
+  max_objects_per_event: 8
+faces:
+  enabled: true
+  auto_download: false
+  detector: scrfd_500m
+  recognizer: w600k_mbf
+  det_size: 320
+  max_frames: 2
+  threads: 4
+lpr:
+  enabled: true
+  auto_download: false
+  ocr_model: cct_xs_v2
+  max_frames: 2
+  threads: 4
+  plate_formats: []          # no US/German corrections; Australian plates are read as seen
+web:
+  enabled: true
+  bind_host: 127.0.0.1
