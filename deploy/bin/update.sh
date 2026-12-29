@@ -115,7 +115,7 @@ put_scripts() { # rename into place, so a script that is running keeps its old c
   for f in $1/bin/*; do install -m 755 $f $B/bin/.new && mv -f $B/bin/.new $B/bin/$(basename $f); done
   for f in $1/units/*; do install -m 644 $f $B/units/$(basename $f); install -m 644 $f /etc/systemd/system/$(basename $f); done
   install -m 644 $1/known-test-failures $B/known-test-failures; systemctl daemon-reload
-  systemctl try-restart keystone-button   # Keystone's own restart does not reload the button and light
+  systemctl try-restart keystone-button keystone-local-ai   # Keystone's own restart does not reload these
 }
 
 release() {

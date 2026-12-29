@@ -6,3 +6,4 @@
 *.txt text eol=lf
 *.json text eol=lf
 *.param text eol=lf
+*.onnx binary

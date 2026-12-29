@@ -1,0 +1,15 @@
+[Unit]
+Description=Speech-to-text and descriptions for Keystone, on this device only
+Requires=keystone-mounts.service
+After=keystone-mounts.service
+[Service]
+ExecStartPre=/usr/bin/install -D -m 644 /srv/keystone/bin/local_ai.py /srv/keystone/root/opt/local-ai/local_ai.py
+ExecStart=/srv/keystone/bin/run.sh local-ai
+KillMode=control-group
+Restart=always
+RestartSec=10
+Nice=10
+MemoryLimit=900M
+OOMScoreAdjust=900
+[Install]
+WantedBy=multi-user.target

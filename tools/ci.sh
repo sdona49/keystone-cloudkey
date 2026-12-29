@@ -19,9 +19,10 @@ if any(isinstance(n, ast.JoinedStr) for n in ast.walk(tree)):
     sys.exit("deploy/bin/button.py: f-strings need Python 3.6, but the Cloud Key has 3.4")
 P
 python3 deploy/bin/button.py --check
+python3 deploy/bin/local_ai.py --check
 
 echo "== download lists"
-bad=$(sed 's/#.*//' install/debs.txt install/wheels.txt install/models.txt install/binaries.txt | grep -vE '^[0-9a-f]{64} [^ ]+( https://[^ ]+)?$|^[[:space:]]*$' || true)
+bad=$(sed 's/#.*//' install/debs.txt install/wheels.txt install/models.txt install/binaries.txt <(cut -d' ' -f2- install/extras.txt) | grep -vE '^[0-9a-f]{64} [^ ]+( https://[^ ]+)?$|^[[:space:]]*$' || true)
 [ -z "$bad" ] || { echo "lines without a checksum:"; echo "$bad"; exit 1; }
 
 echo "== script updates"

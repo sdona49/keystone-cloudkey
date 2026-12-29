@@ -12,9 +12,15 @@ This port's own files are under the [Apache License 2.0](LICENSE). The rest keep
 | SCRFD and ArcFace faces | [deepinsight/insightface](https://github.com/deepinsight/insightface) | **non-commercial research only** | converted graphs here, weights downloaded at install |
 | Plate detector | [faisalthaheem/open-lpr-models](https://huggingface.co/faisalthaheem/open-lpr-models) | Apache 2.0 | converted graph here, weights downloaded at install |
 | Plate reader | [ankandrew/fast-plate-ocr](https://github.com/ankandrew/fast-plate-ocr) | MIT | downloaded at install |
+| YOLOX-nano (extras) | [Megvii-BaseDetection/YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) | Apache 2.0 | converted graph here, weights downloaded by `features.sh` |
+| GIT-base COCO (extras) | [microsoft/git-base-coco](https://huggingface.co/microsoft/git-base-coco) | MIT | graphs here, weights downloaded by `features.sh` |
+| Moonshine tiny, English (extras) | [moonshine-ai/moonshine](https://github.com/moonshine-ai/moonshine), packed by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | MIT | downloaded by `features.sh` |
+| Silero VAD (extras) | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) | MIT | downloaded by `features.sh` |
+| sherpa-onnx (extras) | [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0 | downloaded by `features.sh` |
 | Debian and Python packages | `install/debs.txt`, `install/wheels.txt` | each package's own | downloaded at install |
 
-A converted graph is a `.ncnn.param` file with a `.json` recipe that rebuilds the weights from the original download.
+A converted graph is a `.ncnn.param` or `.onnx` file without weights, and a `.json` recipe that rebuilds the weights from
+the original download.
 No model weights are in this repository. How the compiled files were built is in [tools/BUILDING.md](tools/BUILDING.md).
 
 UniFi, UniFi Protect, Cloud Key and AI Key are Ubiquiti's names. This project is not made, supported or endorsed by

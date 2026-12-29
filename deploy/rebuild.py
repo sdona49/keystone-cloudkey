@@ -1,7 +1,10 @@
-"""Rebuild a converted ncnn weight file from the original ONNX download: rebuild.py RECIPE ONNX OUT"""
+"""Rebuild a converted weight file from the original download: rebuild.py RECIPE SOURCE OUT"""
 import hashlib
 import json
+import mmap
+import os
 import sys
+from functools import lru_cache
 
 import numpy as np
 
@@ -15,15 +18,31 @@ def f4(x):
     return x.astype("<f4").astype("f8")
 
 
-def apply(ops, src):
-    out = []
+@lru_cache(maxsize=1)  # its two halves are asked for one after the other
+def int8(src, offset, rows, cols):
+    """Each row of a matrix as whole numbers from -127 to 127, and what to multiply them by. float64, then round once."""
+    scale, whole = np.empty(rows, "<f4"), np.empty((rows, cols), "i1")
+    for a in range(0, rows, 1024):  # in parts: the largest matrix would need 600 MB at once
+        w = floats(src, offset + a * cols * 4, min(1024, rows - a), cols).astype("f8")
+        scale[a:a + len(w)] = np.abs(w).max(1) / 127
+        whole[a:a + len(w)] = np.rint(w / scale[a:a + len(w), None].astype("f8")).clip(-127, 127)
+    return scale, whole
+
+
+def parts(ops, src):
     for op in ops:
         if isinstance(op, str):
-            out.append(bytes.fromhex(op))
+            yield bytes.fromhex(op)
         elif op[0] == "c":
-            out.append(src[op[1]:op[1] + op[2]])
+            yield src[op[1]:op[1] + op[2]]
         elif op[0] == "t":
-            out.append(floats(src, *op[1:]).T.tobytes())
+            yield floats(src, *op[1:]).T.tobytes()
+        elif op[0] == "h":  # half precision
+            yield floats(src, op[1], op[2] // 4).astype("<f2").tobytes()
+        elif op[0] == "s8":
+            yield int8(src, *op[1:])[0].tobytes()
+        elif op[0] == "q8":
+            yield int8(src, *op[1:])[1].T.tobytes()
         else:  # fcbn: the same float32 steps as pnnx's fuse_linear_batchnorm1d
             # 32-bit ARM vector code rounds float32 differently, so compute each step in float64 and round once.
             w, b, gain, beta, mean, var, rows, cols = op[1:]
@@ -31,15 +50,23 @@ def apply(ops, src):
             g, be, m, v = (floats(src, o, rows).astype("f8") for o in (gain, beta, mean, var))
             s = f4(np.sqrt(f4(v + float(np.float32(1e-5)))))
             k, a = f4(g / s), f4(be - g * m / s)
-            out.append((weight * k[:, None]).astype("<f4").tobytes())
-            out.append((f4(bias * k) + a).astype("<f4").tobytes())
-    return b"".join(out)
+            yield (weight * k[:, None]).astype("<f4").tobytes()
+            yield (f4(bias * k) + a).astype("<f4").tobytes()
+
+
+def apply(ops, src):
+    return b"".join(parts(ops, src))
 
 
 if __name__ == "__main__":
-    recipe, onnx, target = sys.argv[1:4]
-    r, src = json.load(open(recipe)), open(onnx, "rb").read()
-    assert hashlib.sha256(src).hexdigest() == r["source_sha256"], "unexpected source file " + onnx
-    data = apply(r["ops"], src)
-    assert hashlib.sha256(data).hexdigest() == r["sha256"], "rebuilt weights differ: " + target
-    open(target, "wb").write(data)
+    recipe, source, target = sys.argv[1:4]
+    r = json.load(open(recipe))
+    with open(source, "rb") as f, open(target + ".part", "wb") as out:
+        src = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        assert hashlib.sha256(src).hexdigest() == r["source_sha256"], "unexpected source file " + source
+        made = hashlib.sha256()
+        for part in parts(r["ops"], src):
+            made.update(part)
+            out.write(part)
+    assert made.hexdigest() == r["sha256"], "rebuilt weights differ: " + target
+    os.replace(target + ".part", target)

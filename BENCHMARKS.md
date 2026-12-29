@@ -7,6 +7,7 @@ with Keystone 0.1.15. Yours will differ with room temperature and what the camer
 - A camera event takes about 7 seconds with one object in it and 20 seconds with eight.
 - A search takes 2 to 4 seconds, plus Protect's own lookup. The first search after a restart is slower.
 - One picture takes 0.7 seconds. Keystone's standard search model took 27.6 on this device, at its stock CPU speed.
+- The optional extras fit too: a written description takes 9 seconds, and speech is written down faster than it was spoken.
 
 ## Whole events and searches
 As installed, at 1.04 GHz, with search, faces and plates on, against a simulated Protect console:
@@ -71,11 +72,40 @@ gets hot, so `keystone-clock.service` does: back to 747.5 MHz at 85 °C, and up 
 
 There were no wrong results or kernel errors at any speed that finished. A hot room will push the temperatures up.
 
-## What does not fit
-- **Third-party camera detection:** one frame takes about 1.3 s at stock speed, and decoding one 1080p stream at 15
-  frames a second uses nearly the whole CPU.
-- **Speech-to-text:** the first stage of the smallest Whisper model alone takes over 13 s for 30 s of audio.
-- **Written descriptions:** these need a vision model on another machine.
+## Optional extras
+Keystone's own models for these are too slow here. The first stage of the smallest Whisper model alone takes over 13 s for
+30 s of audio, and Keystone's smallest camera detector falls behind a single stream. `features.sh` installs smaller ones.
+Measured on 29 December 2026 at 1.04 GHz, through Keystone's own code, with Keystone running and otherwise idle:
+
+| Extra | Test | Time | Memory while in use |
+| --- | --- | --- | --- |
+| Speech (Moonshine tiny) | 6.6 s clip | 5.5 s | 102 MB |
+| | 25 s clip with 15 s of quiet, distant speech | 16 s | |
+| | 20 s clip of noise only | 5 s, and no words made up | |
+| Description (GIT-base, 8-bit) | one picture | 8.7 to 9.3 s, 12 pictures | 246 MB |
+| Camera detection (YOLOX-nano, ncnn) | one picture at 416x416 | 0.45 s | 107 MB |
+
+The first clip or picture after 5 idle minutes also loads the model: 16 to 18 s for speech and 21 s for a description.
+
+What one camera costs, on a stream played at live speed with one picture a second:
+
+| Stream | Nothing moving | Checking every picture |
+| --- | --- | --- |
+| 640x360, key frames only | 2% of the CPU | 40% |
+| 1080p at 6.7 Mbit/s, key frames only | 15% | 60% |
+| 1080p, every frame decoded, as Keystone does by default | 41% | fell behind |
+
+Keystone only runs the detector while something moves, so a quiet camera costs the first figure. The extras share four slow
+cores with search and faces, so an event with everything on takes the sum of the parts.
+
+**How good they are.** GIT-base described 186 COCO photos with a person, vehicle or animal in them. 78% of its descriptive
+words were also used by one of the five people who captioned the same photo, and it mentioned a person in 98% of the 116
+photos where at least three of them did. These are everyday photos, not camera footage. Night, rain and distant subjects
+will be worse. Speech was tried on two recordings of read English, one of them made quiet and noisy. YOLOX-nano scores
+25.8% on COCO against 32.8% for YOLOX-tiny, according to its authors, so it misses more small and distant objects.
+
+Tried and dropped: SmolVLM-256M took over a minute for one of the five parts it cuts a picture into, and Whisper tiny through sherpa-onnx
+took 50 s for a 17 s clip.
 
 ## Run it yourself
 On a Cloud Key with this port installed, as root:

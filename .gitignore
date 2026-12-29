@@ -7,3 +7,4 @@
 *.pem
 state/
 __pycache__/
+!install/extras/describe/*.onnx

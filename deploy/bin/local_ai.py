@@ -1,0 +1,380 @@
+"""Speech-to-text and one-sentence descriptions that fit on a Cloud Key.
+
+Keystone can send both jobs to any OpenAI-style server. This one runs beside it, on 127.0.0.1:8099 only:
+  POST /v1/audio/transcriptions   Silero VAD finds the speech, Moonshine tiny writes it down (English)
+  POST /v1/chat/completions       YOLOX-nano finds the subject, GIT-base describes a close-up of it
+
+Each model runs in a child process that starts on first use and ends after IDLE seconds, which returns all its memory.
+"""
+import base64
+import email
+import email.policy
+import io
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import threading
+import time
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+MODELS = os.environ.get("LOCAL_AI_MODELS", "/opt/local-ai/models")
+PORT = int(os.environ.get("LOCAL_AI_PORT", "8099"))
+IDLE = float(os.environ.get("LOCAL_AI_IDLE", "300"))
+LIMIT = 80.0  # seconds one job may take; Keystone gives up after 90
+MAX_BODY = 32 << 20
+
+# ---------------------------------------------------------------- speech
+
+
+class Speech:
+    RATE = 16000
+
+    def __init__(self):
+        import sherpa_onnx
+        d = f"{MODELS}/speech"
+        self.asr = sherpa_onnx.OfflineRecognizer.from_moonshine_v2(
+            encoder=f"{d}/encoder_model.ort", decoder=f"{d}/decoder_model_merged.ort", tokens=f"{d}/tokens.txt", num_threads=4)
+        c = sherpa_onnx.VadModelConfig()
+        c.silero_vad.model = f"{d}/silero_vad.onnx"
+        c.silero_vad.threshold, c.silero_vad.min_silence_duration = 0.4, 0.4
+        c.silero_vad.min_speech_duration, c.silero_vad.max_speech_duration = 0.25, 12
+        c.sample_rate = self.RATE
+        self.vad = sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=150)
+
+    def run(self, wav):
+        import numpy as np
+        with wave.open(io.BytesIO(wav)) as w:
+            if w.getsampwidth() != 2 or w.getframerate() != self.RATE:
+                raise ValueError("send 16 kHz 16-bit WAV")
+            audio = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, w.getnchannels()).mean(1).astype("f4") / 32768
+        # Cameras record people far away: bring quiet clips up, and leave near-silence alone.
+        peak = float(np.percentile(np.abs(audio), 99.5)) if audio.size else 0
+        if 0.002 < peak < 0.3:
+            audio = np.clip(audio * min(20.0, 0.3 / peak), -1, 1)
+        self.vad.reset()
+        step, parts = 512, []
+        for i in range(0, audio.size, step):
+            self.vad.accept_waveform(audio[i:i + step])
+        self.vad.flush()
+        while not self.vad.empty():
+            parts.append((self.vad.front.start, len(self.vad.front.samples)))
+            self.vad.pop()
+        segments = []
+        for start, size in parts:
+            a, b = max(0, start - 3200), min(audio.size, start + size + 3200)  # 0.2 s of context on each side
+            s = self.asr.create_stream()
+            s.accept_waveform(self.RATE, audio[a:b])
+            self.asr.decode_stream(s)
+            text = s.result.text.strip()
+            if re.search(r"\w", text):
+                segments.append({"id": len(segments), "start": start / self.RATE, "end": min(audio.size, start + size) / self.RATE, "text": text})
+        return {"text": " ".join(s["text"] for s in segments), "segments": segments, "language": "english", "duration": audio.size / self.RATE}
+
+
+# ---------------------------------------------------------------- descriptions
+
+PEOPLE = {0}
+VEHICLES = {1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
+ANIMALS = {14: "bird", 15: "cat", 16: "dog", 17: "horse", 18: "sheep", 19: "cow", 21: "bear"}
+WORDS = {
+    "person": "person people man men woman women boy boys girl girls child children kid kids baby skateboarder",
+    "vehicle": "car cars truck trucks van bus motorcycle bike bicycle scooter suv vehicle vehicles",
+    "animal": "dog dogs cat cats bird birds horse horses cow cows sheep bear animal animals",
+    "package": "package packages box boxes parcel parcels",
+}
+KIND = {w: kind for kind, words in WORDS.items() for w in words.split()}
+STOP = set("a an the of on in at to with and or that is are was were it its his her their next near while up down over under into from by "
+           "for some several two three four one very there this other each has have front back side top bottom down".split())
+ONE_PERSON = re.compile(r"\b(?:a|an|the)\s+(?:(?:young|little|old|small)\s+)?(?:person|man|woman|boy|girl|child|kid)\b", re.I)
+CAMERA_TALK = re.compile(r"^(?:a|an|the)\s+(?:[\w-]+\s+(?:and\s+[\w-]+\s+)?){0,3}?(?:photo|picture|image|photograph|view|shot)\s+(?:of|from)\s+", re.I)
+
+
+def known_people(prompt):
+    """Names Keystone recognized in this event. A name carried over from another camera is left out: it asks for a
+    visual check that this model cannot make."""
+    line = re.search(r"^Known people: (.+)\. Use the name naturally", prompt, re.M)
+    if not line or "use ONLY if" in line.group(1) or "use this name ONLY if" in line.group(1):
+        return []
+    return [n.strip() for n in re.sub(r"\s*\([^)]*\)", "", line.group(1)).split(";") if n.strip()]
+
+
+def polish(caption, names=(), seen=()):
+    """The model's lowercase words -> (sentence, tags, subjects). ``seen`` holds the detector's classes."""
+    text = re.sub(r"\s*'\s*", "'", re.sub(r"\s+([.,])", r"\1", " ".join(caption.split()))).strip(" .")
+    text = CAMERA_TALK.sub("", text)
+    words = re.findall(r"[a-z]+", text.lower())
+    subjects = list(dict.fromkeys([k for k in seen if k in WORDS] + [KIND[w] for w in words if w in KIND]))
+    tags = list(dict.fromkeys(w for w in words if w not in STOP and len(w) > 2))[:10]
+    people = [w for w in words if KIND.get(w) == "person"]
+    if len(names) == 1 and len(people) == 1 and ONE_PERSON.search(text):
+        text = ONE_PERSON.sub(lambda _: names[0], text, count=1)
+    return text[:1].upper() + text[1:] + "." if text else "", tags, subjects
+
+
+def close_up(size, boxes, wanted):
+    """Square around the main subject (left, top, right, bottom) in pixels, or None for the whole picture.
+
+    ``boxes`` are (kind, score, x1, y1, x2, y2). The describer sees 224 x 224 pixels, so a person across the yard is lost
+    without this.
+    """
+    width, height = size
+    picks = [b for b in boxes if b[0] == wanted] or [b for b in boxes if b[0] in ("person", "animal")] or list(boxes)
+    if not picks:
+        return None
+    main = max(picks, key=lambda b: b[1] * ((b[4] - b[2]) * (b[5] - b[3])) ** 0.25)
+    x1, y1, x2, y2 = main[2:]
+    for _, _, a1, b1, a2, b2 in boxes:  # keep what the subject touches: the dog on the lead, the car being unloaded
+        if min(x2, a2) - max(x1, a1) > 0 and min(y2, b2) - max(y1, b1) > 0 and (a2 - a1) * (b2 - b1) < 6 * (main[4] - main[2]) * (main[5] - main[3]):
+            x1, y1, x2, y2 = min(x1, a1), min(y1, b1), max(x2, a2), max(y2, b2)
+    side = max(3 * max(x2 - x1, y2 - y1), 0.7 * min(size), 224)  # tighter squares lost what the subject was doing
+    if side >= min(size):
+        if max(size) < 1.2 * min(size):
+            return None
+        side = min(size)
+    if x2 - x1 > 1.15 * side:  # wider than any square: a truck filling the view
+        return None
+    left = min(max(0, (x1 + x2 - side) / 2), width - side)
+    top = min(max(0, (y1 + y2 - side) / 2), height - side)
+    return tuple(round(v) for v in (left, top, left + side, top + side))
+
+
+class Describe:
+    MEAN, STD = (.48145466, .4578275, .40821073), (.26862954, .26130258, .27577711)
+
+    def __init__(self):
+        import onnxruntime as ort
+        d = f"{MODELS}/describe"
+
+        def load(name):
+            o = ort.SessionOptions()
+            o.intra_op_num_threads, o.log_severity_level = 4, 3
+            o.enable_cpu_mem_arena = False
+            return ort.InferenceSession(f"{d}/{name}", o, providers=["CPUExecutionProvider"])
+
+        self.finder, self.look, self.say = load("yolox_nano.onnx"), load("look224.onnx"), load("say.onnx")
+        with open(f"{d}/vocab.txt", encoding="utf-8") as f:
+            self.vocab = f.read().split("\n")
+
+    def find(self, img):
+        """YOLOX-nano boxes as (kind, score, x1, y1, x2, y2) in the picture's own pixels."""
+        import numpy as np
+        size = 416
+        scale = size / max(img.size)
+        small = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))))
+        x = np.full((size, size, 3), 114, "f4")
+        x[:small.height, :small.width] = np.asarray(small)[:, :, ::-1]
+        out = self.finder.run(None, {self.finder.get_inputs()[0].name: x.transpose(2, 0, 1)[None]})[0][0]
+        grid = np.concatenate([np.stack(np.meshgrid(np.arange(size // s), np.arange(size // s)), -1).reshape(-1, 2) for s in (8, 16, 32)])
+        stride = np.concatenate([np.full((size // s) ** 2, s) for s in (8, 16, 32)])[:, None]
+        score = out[:, 4:5] * out[:, 5:]
+        cls, best = score.argmax(1), score.max(1)
+        keep = [i for i in np.argsort(-best)[:60] if best[i] >= 0.3 and (cls[i] in PEOPLE or cls[i] in VEHICLES or cls[i] in ANIMALS)]
+        boxes = []
+        for i in keep:
+            cx, cy = (out[i, :2] + grid[i]) * stride[i] / scale
+            w, h = np.exp(out[i, 2:4]) * stride[i] / scale
+            b = (max(0, cx - w / 2), max(0, cy - h / 2), min(img.width, cx + w / 2), min(img.height, cy + h / 2))
+            kind = "person" if cls[i] in PEOPLE else "vehicle" if cls[i] in VEHICLES else "animal"
+
+            def overlap(o):
+                inter = max(0, min(b[2], o[4]) - max(b[0], o[2])) * max(0, min(b[3], o[5]) - max(b[1], o[3]))
+                return inter / ((b[2] - b[0]) * (b[3] - b[1]) + (o[4] - o[2]) * (o[5] - o[3]) - inter + 1e-6)
+            if b[2] > b[0] and b[3] > b[1] and all(o[0] != kind or overlap(o) < 0.45 for o in boxes):
+                boxes.append((kind, float(best[i]), *map(float, b)))
+        return boxes
+
+    def caption(self, img, words=24):
+        import numpy as np
+        x = np.asarray(img.resize((224, 224), 3), "f4") / 255
+        x = ((x - np.array(self.MEAN, "f4")) / np.array(self.STD, "f4")).transpose(2, 0, 1)[None]
+        k, v = self.look.run(None, {"image": x})
+        ids = [101]
+        while len(ids) < words:
+            logits, k, v = self.say.run(None, {"tok": np.array([[ids[-1]]], "i8"), "pos": np.array([[len(ids) - 1]], "i8"), "k": k, "v": v})
+            ids.append(int(logits.argmax()))
+            if ids[-1] == 102 or ids[-4:-2] == ids[-2:]:  # the end, or stuck repeating itself
+                break
+        out = ""
+        for i in ids[1:]:
+            if i != 102:
+                w = self.vocab[i]
+                out += w[2:] if w.startswith("##") else " " + w
+        return out
+
+    def run(self, body):
+        from PIL import Image
+        text, pictures = "", []
+        for message in json.loads(body)["messages"]:
+            if message.get("role") != "user":
+                continue
+            content = message["content"] if isinstance(message["content"], list) else [{"type": "text", "text": message["content"]}]
+            for part in content:
+                if part["type"] == "text":
+                    text += part["text"] + "\n"
+                else:
+                    pictures.append(part["image_url"]["url"].split(",", 1)[1])
+        if not pictures:
+            raise ValueError("no picture")
+        img = Image.open(io.BytesIO(base64.b64decode(pictures[-1]))).convert("RGB")
+        zoomed = "close-ups in order" in text  # Keystone's own animal close-up, last in line
+        if zoomed and img.width > 2.4 * img.height:
+            img = img.crop((img.width - min(448, img.width // 2), 0, img.width, img.height))
+        wanted = "animal" if "subject: animal" in text else "person" if "possible person" in text else ""
+        boxes = self.find(img)
+        crop = None if zoomed else close_up(img.size, boxes, wanted)
+        inside = [b for b in boxes if not crop or (crop[0] <= (b[2] + b[4]) / 2 <= crop[2] and crop[1] <= (b[3] + b[5]) / 2 <= crop[3])]
+        sentence, tags, subjects = polish(self.caption(img.crop(crop) if crop else img), known_people(text), [b[0] for b in inside])
+        if not sentence:
+            raise ValueError("the model had nothing to say")
+        answer = {"description": sentence, "tags": tags, "subjects": subjects}
+        return {"object": "chat.completion", "model": "git-base-coco", "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(answer)}}]}
+
+
+# ---------------------------------------------------------------- one child process per model
+
+JOBS = {"speech": Speech, "describe": Describe}
+
+
+def child(name):
+    out, sys.stdout = os.fdopen(os.dup(1), "wb"), sys.stderr
+    os.dup2(2, 1)  # a library that prints must not break the answers
+    model = JOBS[name]()
+    while head := sys.stdin.buffer.read(4):
+        body = sys.stdin.buffer.read(struct.unpack("<I", head)[0])
+        try:
+            answer = {"ok": model.run(body)}
+        except Exception as e:  # noqa: BLE001 - report it and stay ready for the next job
+            answer = {"error": f"{type(e).__name__}: {e}"[:300]}
+        data = json.dumps(answer).encode()
+        out.write(struct.pack("<I", len(data)) + data)
+        out.flush()
+
+
+class Worker:
+    busy = threading.Lock()  # one job at a time: each already uses every core
+
+    def __init__(self, name):
+        self.name, self.proc, self.used = name, None, 0.0
+
+    def stop(self):
+        if self.proc:
+            self.proc.kill()
+            self.proc.wait()
+            self.proc.stdin.close()
+            self.proc.stdout.close()
+            self.proc = None
+
+    def ask(self, body):
+        with Worker.busy:
+            started = time.monotonic()
+            if self.proc is None or self.proc.poll() is not None:
+                self.stop()
+                self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), self.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            proc = self.proc
+            alarm = threading.Timer(LIMIT, proc.kill)
+            alarm.start()
+            try:
+                proc.stdin.write(struct.pack("<I", len(body)) + body)
+                proc.stdin.flush()
+                head = proc.stdout.read(4)
+                if len(head) < 4:
+                    raise RuntimeError("the model process ended or took too long")
+                answer = json.loads(proc.stdout.read(struct.unpack("<I", head)[0]))
+            except (OSError, RuntimeError):
+                self.stop()
+                raise
+            finally:
+                alarm.cancel()
+                self.used = time.monotonic()
+        # Times only: what was said or seen belongs in Protect, not in the system log.
+        print(f"{self.name}: {'failed: ' + answer['error'] if 'error' in answer else 'done'} in {time.monotonic() - started:.1f} s", file=sys.stderr, flush=True)
+        if "error" in answer:
+            raise RuntimeError(answer["error"])
+        return answer["ok"]
+
+
+WORKERS = {name: Worker(name) for name in JOBS}
+
+
+def tidy():
+    while True:
+        time.sleep(min(30, IDLE))
+        with Worker.busy:
+            for w in WORKERS.values():
+                if w.proc and time.monotonic() - w.used > IDLE:
+                    w.stop()
+
+
+def form_file(kind, body):
+    """The "file" part of a multipart form."""
+    msg = email.message_from_bytes(b"Content-Type: " + kind.encode("latin-1") + b"\r\n\r\n" + body, policy=email.policy.HTTP)
+    for part in msg.iter_parts():
+        if part.get_param("name", header="content-disposition") == "file":
+            return part.get_payload(decode=True)
+    raise ValueError("no file in the form")
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, status, value):
+        data = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        if status >= 400:
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.reply(200, {"status": "ok", "running": [n for n, w in WORKERS.items() if w.proc]}) if self.path == "/health" else self.reply(404, {"error": "not found"})
+
+    def do_POST(self):
+        name = {"/v1/audio/transcriptions": "speech", "/v1/chat/completions": "describe"}.get(self.path)
+        size = int(self.headers.get("Content-Length") or 0)
+        if not name or not 0 < size <= MAX_BODY:
+            return self.reply(413 if name else 404, {"error": "not found or too large"})
+        body = self.rfile.read(size)
+        try:
+            self.reply(200, WORKERS[name].ask(form_file(self.headers["Content-Type"], body) if name == "speech" else body))
+        except (OSError, ValueError, RuntimeError, KeyError) as e:
+            self.reply(500, {"error": str(e)[:300]})
+
+
+def check():
+    assert polish("a man walking down a street with a dog .", ["Sam"], ["person", "animal"]) == (
+        "Sam walking down a street with a dog.", ["man", "walking", "street", "dog"], ["person", "animal"])
+    assert polish("two men standing next to a white truck .", ["Sam"])[0] == "Two men standing next to a white truck."
+    assert polish("a black and white photo of a person ' s bike .")[0] == "A person's bike."
+    assert polish(" . ") == ("", [], [])
+    line = "Known people: %s. Use the name naturally as the subject"
+    assert known_people(line % "Sam (identified by face recognition); Ann Lee (identified by UniFi Protect)") == ["Sam", "Ann Lee"]
+    assert known_people(line % "Sam (identified on Gate 20s earlier; use ONLY if the vehicle here is visually consistent)") == []
+    assert known_people("Known vehicles: Ute (plate ABC). Use the label") == []
+    assert close_up((960, 540), [], "person") is None
+    assert close_up((960, 540), [("vehicle", .9, 20, 50, 940, 520)], "") is None
+    left, top, right, bottom = close_up((960, 540), [("person", .7, 900, 480, 950, 540), ("vehicle", .9, 0, 0, 300, 200)], "person")
+    assert right == 960 and bottom == 540 and right - left == bottom - top == 378
+    assert form_file("multipart/form-data; boundary=x", b'--x\r\nContent-Disposition: form-data; name="file"; filename="a"\r\n'
+                     b"Content-Type: audio/wav\r\n\r\n\x00\r\n\xff\r\n--x--\r\n") == b"\x00\r\n\xff"
+    print("local_ai.py: checks passed")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--check"]:
+        check()
+    elif len(sys.argv) > 1:
+        child(sys.argv[1])
+    else:
+        threading.Thread(target=tidy, daemon=True).start()
+        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

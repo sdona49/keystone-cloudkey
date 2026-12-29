@@ -1,0 +1,10 @@
+[Unit]
+Description=Pass port 443 on to Keystone's virtual AI Port
+After=network.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/iptables -t nat -A PREROUTING -p tcp --dport 443 -j REDIRECT --to-ports 8443
+ExecStop=/sbin/iptables -t nat -D PREROUTING -p tcp --dport 443 -j REDIRECT --to-ports 8443
+[Install]
+WantedBy=multi-user.target

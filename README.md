@@ -3,8 +3,9 @@
 [![CI](https://github.com/sdona49/keystone-cloudkey/actions/workflows/ci.yml/badge.svg)](https://github.com/sdona49/keystone-cloudkey/actions/workflows/ci.yml)
 
 Turns a UniFi Cloud Key Gen1 (UC-CK) into a virtual AI Key for UniFi Protect, using
-[Keystone](https://github.com/seeARMS/keystone). Search, faces and licence plates work. Written descriptions and
-speech-to-text do not: the hardware is too slow. [BENCHMARKS.md](BENCHMARKS.md) has the measured speeds.
+[Keystone](https://github.com/seeARMS/keystone). Search, faces and licence plates work. Speech-to-text, written
+descriptions and detection for third-party cameras are [optional extras](#optional-extras), off until you turn them on.
+[BENCHMARKS.md](BENCHMARKS.md) has the measured speeds.
 Not made, supported or endorsed by Ubiquiti.
 
 **Before you install:** this switches UniFi Network off on the Cloud Key, runs as root, updates itself from this
@@ -45,6 +46,29 @@ downloads them from their original sources and asks you to accept that you are r
 [THIRD_PARTY.md](THIRD_PARTY.md) for everything else.
 
 **Do not hold reset while applying power.** Ubiquiti's own reset may run and erase Keystone.
+
+## Optional extras
+Keystone's own versions of these are too slow for this CPU, so the port brings smaller ones. As root on the Cloud Key:
+
+```sh
+/srv/keystone/bin/features.sh                    # what is on
+/srv/keystone/bin/features.sh speech on          # or: descriptions on, cameras on
+/srv/keystone/bin/features.sh speech off
+```
+
+- **speech:** writes down what people say in a clip, in English only. Downloads 50 MB. Also turn on speech for your
+  cameras in Protect.
+- **descriptions:** one sentence per event, like "A man walking a dog on a street". Downloads 710 MB, keeps 210 MB, and
+  takes about 5 minutes to convert. The model is small, so expect it to be wrong now and then. It uses a recognised
+  person's name in place of "a man" when the event has one known face.
+- **cameras:** finds people, vehicles and animals for third-party ONVIF cameras, as a virtual AI Port that you adopt in
+  Protect. Meant for one camera at up to 1080p with a key frame every one or two seconds. It only sees key frames, so a
+  quick pass between two of them can be missed. The AI Port takes over port 443, so the Cloud Key's own web page is not
+  reachable while it is on. **Not yet tested with a real third-party camera.**
+
+Speech and descriptions run in `keystone-local-ai.service`. It listens on the Cloud Key only, runs as a user that cannot
+read Keystone's data, and sends nothing anywhere. Its models load when first needed and leave memory after 5 idle minutes.
+Each command restarts Keystone and puts the old settings back if it does not reconnect to Protect.
 
 ## What is here
 - `install.sh`, `install/`: the installer, and the checksums of everything it downloads.
@@ -89,8 +113,9 @@ Behaves like a real AI Key. `controller.host: auto` learns the console from its 
 On one real UC-CK with Protect 7.4.119: install, uninstall, reinstall, Remove, button reset, Adopt after each, and events
 indexed afterwards. With
 synthetic releases: install, rollback and a killed install. The light with simulated readings, and by eye while adopted.
+The extras: downloads, conversion, and each model called through Keystone's own code on the device, with test clips and photos.
 
-Not tested: a full reinstall with the latest scripts, a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
+Not tested: the extras with real Protect events, a real third-party camera, a full reinstall with the latest scripts, a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
 
 ## Help and contributing
 Open an issue for a bug in this port, and report security problems privately as [SECURITY.md](SECURITY.md) says.

@@ -17,3 +17,11 @@ overwritten with a placeholder. The licence texts are in [`licenses/`](../licens
 
 The models are not here. `ncnn_recipe.py` writes the instructions in `install/models`, and `deploy/rebuild.py` uses them to
 rebuild the converted weights from the original downloads on the Cloud Key.
+
+The description model in `install/extras/describe` was made with `git_export.py` (the original PyTorch weights to two ONNX
+graphs) and `git_recipe.py` (8-bit numbers, and the recipe that makes the same file on the Cloud Key). They need PyTorch
+2.16, onnx 1.24 and onnxruntime 1.32 on a workstation:
+
+```sh
+python git_export.py pytorch_model.bin 224 work && python git_recipe.py pytorch_model.bin work install/extras/describe
+```

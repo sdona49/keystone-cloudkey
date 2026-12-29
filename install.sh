@@ -47,7 +47,8 @@ This installs Keystone, an unofficial virtual AI Key for UniFi Protect, on this 
   * UniFi Network on this Cloud Key will be switched OFF. If it manages your network, move it to another
     controller first. Its data stays on the device.
   * The reset button will reset Keystone like an AI Key instead of erasing the Cloud Key.
-  * Search, faces and licence plates work. Written descriptions and speech-to-text do not: the hardware is too slow.
+  * Search, faces and licence plates work. Speech-to-text, descriptions and third-party cameras are optional extras,
+    off until you run /srv/keystone/bin/features.sh.
   * It keeps itself up to date from GitHub: Keystone from its own project, this port's changes and scripts from
     $REPO. Those scripts run as root.
   * Two of the downloaded models are licensed for NON-COMMERCIAL RESEARCH ONLY:

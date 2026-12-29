@@ -22,6 +22,7 @@ MODELS = {  # ncnn weights: original ONNX file, largest literal allowed
     "f320.bin": ("det_500m.onnx", 64),
     "plate_yolox_tiny_640.ncnn.bin": ("plate_det.onnx", 43000),  # YOLOX grid coordinates and strides, not weights
     "v192.bin": ("mc2s0_vision_fp32.onnx", 64),
+    "yolox_nano.ncnn.bin": ("yolox_nano.onnx", 600),
     "w600k_mbf.ncnn.bin": ("w600k_mbf.onnx", 256),
 }
 
