@@ -350,7 +350,7 @@ async def extract_audio(
             str(SAMPLE_RATE),
             *(["-t", f"{max_seconds:.3f}"] if max_seconds and max_seconds > 0 else []),
             "-f",
-            "f32le",
+            "s16le",  # every build has it; the Cloud Key's small ffmpeg has no f32le
             "-",
         ]
         proc = await asyncio.create_subprocess_exec(
@@ -372,10 +372,8 @@ async def extract_audio(
         if any(marker in err.lower() for marker in _NO_AUDIO_MARKERS):
             return np.zeros(0, dtype=np.float32)
         raise AudioExtractionError(f"ffmpeg audio extract exited {proc.returncode}: {err[:200]}")
-    usable = len(stdout) - (len(stdout) % 4)
-    audio = np.frombuffer(stdout[:usable], dtype="<f4").astype(np.float32, copy=True)
-    np.nan_to_num(audio, copy=False, nan=0.0, posinf=1.0, neginf=-1.0)
-    return audio
+    usable = len(stdout) - (len(stdout) % 2)
+    return np.frombuffer(stdout[:usable], dtype="<i2").astype(np.float32) / 32768.0
 
 
 def audio_to_wav_bytes(audio: np.ndarray) -> bytes:
