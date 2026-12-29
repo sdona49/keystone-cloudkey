@@ -40,7 +40,7 @@ check() {
 }
 
 confirm() {
-  cat <<'E'
+  cat <<E
 
 This installs Keystone, an unofficial virtual AI Key for UniFi Protect, on this Cloud Key.
 
@@ -48,7 +48,8 @@ This installs Keystone, an unofficial virtual AI Key for UniFi Protect, on this 
     controller first. Its data stays on the device.
   * The reset button will reset Keystone like an AI Key instead of erasing the Cloud Key.
   * Search, faces and licence plates work. Written descriptions and speech-to-text do not: the hardware is too slow.
-  * It keeps itself up to date from GitHub.
+  * It keeps itself up to date from GitHub: Keystone from its own project, this port's changes and scripts from
+    $REPO. Those scripts run as root.
   * Two of the downloaded models are licensed for NON-COMMERCIAL RESEARCH ONLY:
       MobileCLIP2 (search):  https://github.com/apple/ml-mobileclip/blob/main/LICENSE_MODELS
       InsightFace (faces):   https://github.com/deepinsight/insightface#license
@@ -124,6 +125,7 @@ programs() {
   in_root 10002 HOME=$W git clone -q -b cloudkey ${KEYSTONE_GIT:-$REPO} $S || die "could not download Keystone; run the installer again"
   # Updates come straight from the Keystone project; our changes are replayed on top.
   in_root 10002 HOME=$W git -C $S remote set-url origin https://github.com/seeARMS/keystone
+  in_root 10002 HOME=$W git -C $S remote add port $REPO
   in_root 10002 HOME=$W git -C $S config user.name "Cloud Key updater"
   in_root 10002 HOME=$W git -C $S config user.email updater@localhost
   in_root 10002 HOME=$W git -C $S fetch -q --prune --tags --force origin
@@ -215,6 +217,6 @@ main() {
   say "Done"
   echo "Open UniFi Protect > UniFi Devices and adopt the AI Key at $(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')."
   echo "If it asks for a login, use ubnt / ubnt. Then choose your cameras under Settings > Intelligence."
-  echo "It prepares its word list for about two hours after the first start; searches may be slow or incomplete until then. Leave it powered on: a restart begins the list again. To remove it: $B/bin/uninstall.sh --yes"
+  echo "It prepares its word list for about two hours after the first start; searches may be slow or incomplete until then. A restart continues where it stopped. To remove it: $B/bin/uninstall.sh --yes"
 }
 main "$@"

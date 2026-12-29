@@ -1,13 +1,14 @@
 #!/bin/bash
 # Keystone self-updater. Runs entirely on the Cloud Key; nothing else is involved.
 #   update.sh version        report Ubiquiti's latest AI Key version, so Protect never offers an update
-#   update.sh release [TAG]  install the newest release that is at least 3 days old, on top of our changes
+#   update.sh release [TAG]  install the newest release that is at least 3 days old, with the port's latest changes
 #   update.sh status         what is installed and how the last run went
 # Any failure leaves, or puts back, the version that was working. Log: journalctl -u 'keystone-update*'
 set -uo pipefail; export LC_ALL=C
 trap '' PIPE HUP  # losing the terminal must never stop a rollback
 B=/srv/keystone; R=$B/root; W=/var/lib/keystone-update; S=$W/src; C=$R/etc/keystone/config.yaml
 REPO=seeARMS/keystone; MIN_AGE_DAYS=${MIN_AGE_DAYS:-3}
+PORT_SRC=${PORT_SRC:-https://github.com/sdona49/keystone-cloudkey/archive/refs/heads/main.tar.gz}
 L=/usr/lib/arm-linux-gnueabihf; STATUS=$B/update-status
 say() { echo "$*"; }
 finish() { echo "$(date '+%F %T %Z') $1: $2" >> $STATUS; tail -n 50 $STATUS > $STATUS.new && mv $STATUS.new $STATUS; say "$1: $2"; [ "$1" != failed ]; exit; }
@@ -85,8 +86,40 @@ tests() { # Skips only the tests for installers and Docker images, which are not
 }
 failures() { sed -nE 's/^(FAILED|ERROR) (tests|packages)/\2/p' $R$W/tests.log | sed 's/ - .*//' | sort -u > $R$W/failed; }
 
+# The port's own scripts. Root downloads them directly: the clone in $S is writable by the account that runs the tests.
+scripts() {
+  local n=/run/keystone-port old=$B/scripts.old f changed=
+  rm -rf $n; mkdir -m 700 $n
+  curl -fsSL -m 120 "$PORT_SRC" 2>/dev/null | tar -xz -C $n --strip-components=1 2>/dev/null || { say "could not check for newer scripts; keeping the current ones"; return 0; }
+  [ -s $n/deploy/bin/update.sh ] && [ -s $n/deploy/units/keystone.service ] && [ -s $n/deploy/setup-pg.sh ] || { say "the downloaded scripts are incomplete; keeping the current ones"; return 0; }
+  mv $n/deploy/setup-pg.sh $n/deploy/bin/
+  for f in $n/deploy/bin/*.sh; do bash -n $f || { say "$(basename $f) is damaged; keeping the current scripts"; return 0; }; done
+  # Compare only what was downloaded: a file dropped from the port must not look like a change every week.
+  for f in $(cd $n/deploy && find bin units known-test-failures -type f | sort); do cmp -s $n/deploy/$f $B/$f || changed="$changed $f"; done
+  [ -n "$changed" ] || return 0
+  local sum; sum=$(cd $n/deploy && find bin units known-test-failures -type f | sort | xargs sha256sum | sha256sum | cut -c1-16)
+  grep -qxF "scripts $sum" $B/update-skip 2>/dev/null && { say "these scripts already failed here; waiting for newer ones"; return 0; }
+  healthy || finish failed "Protect is not connected right now; trying again next week"
+  wait_idle || say "still busy after 10 minutes; restarting anyway"
+  rm -rf $old; mkdir -m 700 $old; cp -a $B/bin $B/units $B/known-test-failures $old/ || finish failed "could not back up the scripts"
+  put_scripts $n/deploy; systemctl restart keystone
+  if healthy; then
+    echo "$(date '+%F %T %Z') ok: updated the scripts" >> $STATUS; say "updated the scripts:$changed"
+    exec 9>&-; exec $B/bin/update.sh release "$@"   # continue with the new updater
+  fi
+  put_scripts $old; systemctl restart keystone; echo "scripts $sum" >> $B/update-skip
+  healthy; finish failed "Keystone did not reconnect with the new scripts; put the old ones back"
+}
+put_scripts() { # rename into place, so a script that is running keeps its old copy
+  local f
+  for f in $1/bin/*; do install -m 755 $f $B/bin/.new && mv -f $B/bin/.new $B/bin/$(basename $f); done
+  for f in $1/units/*; do install -m 644 $f $B/units/$(basename $f); install -m 644 $f /etc/systemd/system/$(basename $f); done
+  install -m 644 $1/known-test-failures $B/known-test-failures; systemctl daemon-reload
+}
+
 release() {
-  local tag=${1:-} base head new bad
+  local tag=${1:-} base head new bad ours=cloudkey what
+  scripts "$@"
   [ -n "$tag" ] || tag=$(pick) || finish failed "could not read Keystone's release list"
   [ -n "$tag" ] || { say "no release is old enough yet"; exit 0; }
   [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || finish failed "refusing odd tag $tag"
@@ -94,14 +127,19 @@ release() {
   cp -L /etc/resolv.conf $R/etc/resolv.conf
   git_ rebase --abort 2>/dev/null; git_ checkout -q -f cloudkey && git_ clean -fdq || finish failed "the local repository is damaged"
   git_ fetch -q --prune --tags --force origin || finish failed "could not fetch from GitHub"
-  if git_ merge-base --is-ancestor "$tag" cloudkey; then say "$tag is already included"; exit 0; fi
-  base=$(git_ merge-base origin/main cloudkey); head=$(git_ rev-parse cloudkey)
+  # The port's changes are replayed onto the release, so compare the published commit, not the local one.
+  if git_ fetch -q --force port cloudkey:refs/remotes/port/cloudkey 2>/dev/null; then
+    [ "$(git_ rev-parse port/cloudkey)" = "$(cat $B/port-head 2>/dev/null)" ] || git_ merge-base --is-ancestor port/cloudkey cloudkey || ours=port/cloudkey
+  else say "could not check for newer changes to the port"; fi
+  what=$tag; [ $ours = cloudkey ] || what="$tag with the port's latest changes"
+  if [ $ours = cloudkey ] && git_ merge-base --is-ancestor "$tag" cloudkey; then say "$tag is already included"; exit 0; fi
+  base=$(git_ merge-base origin/main $ours); head=$(git_ rev-parse $ours)
   grep -qxF "$tag $head" $B/update-skip 2>/dev/null && { say "$tag already failed with these changes; waiting for a newer release"; exit 0; }
   skip() { git_ rebase --abort 2>/dev/null; git_ checkout -q -f cloudkey; git_ clean -fdq; echo "$tag $head" >> $B/update-skip; finish failed "$1; still running the previous version"; }
 
-  say "trying $tag"
-  git_ checkout -q -B candidate cloudkey
-  git_ rebase -q --onto "$tag" "$base" candidate || skip "our changes do not fit $tag"
+  say "trying $what"
+  git_ checkout -q --no-track -B candidate $ours
+  git_ merge-base --is-ancestor "$tag" candidate || git_ rebase -q --onto "$tag" "$base" candidate || skip "our changes do not fit $tag"
   # The Debian packages are fixed, so a release that needs newer ones must not be installed.
   up python3 - "$S/pyproject.toml" <<'E' || skip "$tag needs newer Python packages than the Cloud Key has"
 import re, sys, tomllib
@@ -140,7 +178,8 @@ E
   systemctl start keystone
   if healthy; then
     git_ checkout -q -B cloudkey candidate; git_ branch -q -D candidate; rm -f $B/backup/pending
-    finish ok "updated to $tag"
+    [ $ours = cloudkey ] || echo $head > $B/port-head
+    finish ok "updated to $what"
   fi
   say "$tag did not reconnect to Protect; restoring"
   journalctl -u keystone --no-pager -o cat -n 40 | cut -c1-300 > $B/update-failure.log

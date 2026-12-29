@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/sdona49/keystone-cloudkey/main/inst
 4. In UniFi Protect, open **UniFi Devices** and adopt the AI Key. If it asks for a login, use `ubnt` / `ubnt`.
 5. Choose your cameras under **Settings > Intelligence**.
 6. Leave it powered on for about two hours while it prepares its word list. Searches may be slow or incomplete until
-   then, and a restart begins the list again.
+   then. A restart continues where it stopped.
 
 It downloads about 450 MB and needs 3 GB free. Run the command again if a download fails. If the last step fails, it
 switches UniFi Network back on. Remove it with `/srv/keystone/bin/uninstall.sh --yes`.
@@ -37,6 +37,9 @@ Everything runs on the Cloud Key, with no other machine involved.
 
 - `keystone-update.timer` (weekly): takes the newest release at least 3 days old, rebases our commits, runs the test
   suite on the device, installs, and rolls back if Protect does not reconnect.
+  It also installs newer changes to this port: Keystone changes from the `cloudkey` branch go through the same tests and
+  rollback, and scripts from `main` are put back if Protect does not reconnect. The scripts run as root, so whoever can
+  push to this repository controls every device that uses it.
 - `keystone-update-version.timer` (daily): reports Ubiquiti's latest AI Key version, so Protect never offers one.
 - `keystone-update-recover.service`: undoes an update that was killed or lost power, at once or at the next boot.
 - `deploy/known-test-failures`: tests that already fail on this CPU. Only failures not listed there block an update.
