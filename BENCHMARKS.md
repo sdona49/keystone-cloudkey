@@ -6,7 +6,7 @@ with Keystone 0.1.15. Yours will differ with room temperature and what the camer
 ## In short
 - A camera event takes about 7 seconds with one object in it and 20 seconds with eight.
 - A search takes 2 to 4 seconds, plus Protect's own lookup. The first search after a restart is slower.
-- One picture takes 0.7 seconds instead of the 27.6 that Keystone's standard search model needs on this device.
+- One picture takes 0.7 seconds. Keystone's standard search model took 27.6 on this device, at its stock CPU speed.
 
 ## Whole events and searches
 As installed, at 1.04 GHz, with search, faces and plates on, against a simulated Protect console:
