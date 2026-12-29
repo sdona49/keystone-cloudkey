@@ -101,7 +101,21 @@ cores with search and faces, so an event with everything on takes the sum of the
 **How good they are.** GIT-base described 186 COCO photos with a person, vehicle or animal in them. 78% of its descriptive
 words were also used by one of the five people who captioned the same photo, and it mentioned a person in 98% of the 116
 photos where at least three of them did. These are everyday photos, not camera footage. Night, rain and distant subjects
-will be worse. Speech was tried on two recordings of read English, one of them made quiet and noisy. YOLOX-nano scores
+will be worse.
+
+Descriptions look where Protect saw the person, and look closer until the sentence names them. This was tried on 216 COCO
+photos, with the photo's own labels standing in for Protect's boxes, against letting YOLOX-nano find the subject:
+
+| | YOLOX-nano finds it | Protect's boxes |
+| --- | --- | --- |
+| Sentence names the person, 149 photos | 83% | 93% |
+| Sentence names the subject when it fills less than a tenth of the photo, 73 photos | 62% | 92% |
+| Descriptive words also used by a person, all 216 | 80% | 75% |
+
+The last line drops because a close-up says less about the rest of the photo. Each closer look adds 8 s, and there are
+three at most.
+
+Speech was tried on two recordings of read English, one of them made quiet and noisy. YOLOX-nano scores
 25.8% on COCO against 32.8% for YOLOX-tiny, according to its authors, so it misses more small and distant objects.
 
 Tried and dropped: SmolVLM-256M took over a minute for one of the five parts it cuts a picture into, and Whisper tiny through sherpa-onnx

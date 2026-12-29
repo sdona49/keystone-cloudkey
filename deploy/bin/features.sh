@@ -96,7 +96,7 @@ case "$1 $2" in
   tar -xjf $D/speech/moonshine.tar.bz2 -C $D/speech || die "could not unpack the speech model"
   install -m 644 $D/speech/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27/{encoder_model.ort,decoder_model_merged.ort,tokens.txt,LICENSE} $D/speech/silero_vad.onnx $A/models/speech/ || die "the speech model is incomplete"
   chmod -R u=rwX,go=rX $A
-  printf 'stt:\n  enabled: true\n  backend: openai             # the small server in bin/local_ai.py, on this device\n  base_url: http://127.0.0.1:8099/v1\n  model: moonshine-tiny-en\n  language: en\n  max_audio_seconds: 60\n' | section stt || die "could not change the settings"
+  printf 'stt:\n  enabled: true\n  backend: openai             # the small server in bin/local_ai.py, on this device\n  base_url: http://127.0.0.1:8099/v1\n  model: moonshine-tiny-en\n  language: en\n  max_audio_seconds: 60\n  after_captions: true        # one at a time: together they came close to the 120 s that Protect allows\n' | section stt || die "could not change the settings"
   rm -rf $D; apply "Speech-to-text is on. Now turn on speech for your cameras in Protect, under Settings > Intelligence." ;;
 "descriptions on")
   [ "$(df --output=avail -m /srv | tail -1)" -gt 1500 ] || die "needs 1.5 GB free on /srv while it converts the model"
@@ -104,7 +104,7 @@ case "$1 $2" in
   rebuild $D/src/install/extras/describe/git.json $D/descriptions/pytorch_model.bin $A/models/describe/git.bin
   install -m 644 $D/src/install/extras/describe/*.onnx $D/detector/yolox_nano.onnx $D/descriptions/vocab.txt $A/models/describe/ || die "could not install the model"
   chmod -R u=rwX,go=rX $A
-  printf 'vision:\n  provider: openai-compatible # the small server in bin/local_ai.py, on this device\n  base_url: http://127.0.0.1:8099/v1\n  model: git-base-coco\n  max_frames: 1               # each extra frame costs 3-7 s of video decoding\n  cross_camera_context_seconds: 0\n' | section vision || die "could not change the settings"
+  printf 'vision:\n  provider: openai-compatible # the small server in bin/local_ai.py, on this device\n  base_url: http://127.0.0.1:8099/v1\n  model: git-base-coco\n  max_frames: 1               # each extra frame costs 3-7 s of video decoding\n  cross_camera_context_seconds: 0\n  detector_boxes: true        # look where Protect saw someone\n' | section vision || die "could not change the settings"
   rm -rf $D; apply "Written descriptions are on. Each event now gets one sentence, about 10 seconds after its search and faces." ;;
 "cameras on")
   grep -q AI_PORT_RESTART_S $R/opt/keystone/keystone/app.py || die "this Keystone is too old for it. Run: systemctl start keystone-update"
