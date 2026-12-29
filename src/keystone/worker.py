@@ -4437,6 +4437,14 @@ class WorkerService:
                 timestamped_queries: list[tuple[int, str | None, list[float]]] = []
                 existing_by_class: Counter[str] = Counter()
                 existing_ts_by_class: dict[str, set[int]] = {}
+                # One decode pass per group: seeking and decoding again for each object is slow on small hosts.
+                missing = [ts for ts in sorted(by_ts) if clip_start <= ts <= clip_end and ts not in frame_cache]
+                for i in range(0, len(missing), 4):
+                    shared = await self._nearby_caption_frames(
+                        mp4_bytes, clip_start, missing[i : i + 4], frozenset(detail_boxes)
+                    )
+                    for ts, frame in shared.items():
+                        await index_frame(ts, frame)
                 for ts, objs in sorted(by_ts.items()):
                     frame = await index_frame(ts)
                     if frame is None:
