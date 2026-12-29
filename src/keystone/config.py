@@ -480,7 +480,7 @@ class SttConfig:
     cuda_encoder: bool = False  # Requires fp32 and acceleration.provider: cuda
     window_seconds: float = 0.0  # openai only: JSON text with approximate window timestamps
     allowed_cameras: list[str] = field(default_factory=list)
-    after_captions: bool = False  # Wait up to 45 s for live captions, for hosts that cannot do both at once
+    after_captions: bool = False  # Wait up to 75 s for live captions, for hosts that cannot do both at once
 
     def allows_camera(self, camera_id: str | None) -> bool:
         return camera_allowed(self.allowed_cameras, camera_id)

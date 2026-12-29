@@ -532,7 +532,7 @@ class _QueuedJob:
 
 
 #: Longest that stt.after_captions keeps speech waiting. Protect gives up after 120 s.
-_SPEECH_HOLD_SECONDS = 45.0
+_SPEECH_HOLD_SECONDS = 75.0
 
 
 class _LiveJobQueue(asyncio.PriorityQueue[_QueuedJob]):

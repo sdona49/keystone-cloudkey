@@ -2838,7 +2838,7 @@ async def test_speech_waits_for_captions_but_not_for_long(worker):
     assert take(1) == "speechToText"  # the default does not wait
     worker.config.stt.after_captions = True
     assert take(1) is None and worker._speech_timer is not None
-    assert take(46) == "speechToText"
+    assert take(74) is None and take(76) == "speechToText"
     worker._active_captions = 0
     assert take(1) == "speechToText"
     worker._speech_timer.cancel()
