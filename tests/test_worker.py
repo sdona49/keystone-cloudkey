@@ -25,6 +25,7 @@ from keystone.worker import (
     MediaTooLargeError,
     WorkerService,
     _max_embedding_similarity,
+    _QueuedJob,
     caption_evidence,
     count_person_trackers,
     event_detection_types,
@@ -2796,3 +2797,48 @@ async def test_dashboard_json_shares_caption_and_summary_capacity(worker):
             release.set()
         assert (await request).status == 200
         await waiting
+
+
+def boxes_event(start, *metas):
+    return {
+        "ramType": "video", "reqUrl": f"{EXPORT_PATH}?camera=cam&start={start}&end={start + 4000}&format=ubv",
+        "resUrl": "/result", "camera": "cam", "event": f"evt{start}", "start": start, "end": start + 4000,
+        "keyMoments": [start + 1000], "thumbnailMeta": list(metas),
+    }
+
+
+async def test_detector_boxes_reach_the_model_without_fixtures(worker):
+    worker.config.vision.detector_boxes = True
+    hints = []
+    for n in range(5):
+        start = EXPORT_START + n * 60_000
+        toy = {"ts": start + 1000, "roi": {
+            "trackerId": 9, "coord": [600, 790 + n, 150, 200], "confidence": 77, "objectType": "animal"}}
+        await execute(worker, "recognizeKeyFrames", boxes_event(start, object_meta(1, start + 1000, "person", 95), toy))
+        hints.append(worker.vision.describe.await_args.kwargs["hint"])
+        assert "detail_regions" not in worker.vision.describe.await_args.kwargs
+    assert "person 0.200 0.100 0.500 0.500 95; animal 0.600 0.790 0.750 0.990 77." in hints[0]
+    # The same animal box in three earlier events is part of the scene. A person never is.
+    assert "animal" in hints[2] and "animal" not in hints[3] and "person 0.200" in hints[4]
+
+
+async def test_speech_waits_for_captions_but_not_for_long(worker):
+    def job(operation, seq, age):
+        now = time.monotonic()
+        return _QueuedJob(3 if operation == "speechToText" else 1, seq, operation, {}, "", now - age, now + 100)
+
+    def take(age):
+        worker._queue.put_nowait(job("speechToText", 1, age))
+        taken = worker._take_job()
+        while not worker._queue.empty():
+            worker._queue.get_nowait()
+        return taken and taken[0].operation
+
+    worker._active_captions = 1
+    assert take(1) == "speechToText"  # the default does not wait
+    worker.config.stt.after_captions = True
+    assert take(1) is None and worker._speech_timer is not None
+    assert take(46) == "speechToText"
+    worker._active_captions = 0
+    assert take(1) == "speechToText"
+    worker._speech_timer.cancel()

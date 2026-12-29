@@ -180,6 +180,8 @@ class VisionConfig(PerceptionVisionConfig):
     cross_camera_relaxed_similarity: float = 0.35  # Cross-view / lighting-shift floor for VLM-verified context
     cross_camera_max_sightings: int = 3  # Max chronological cross-camera sightings injected into the prompt
     caption_object_types: list[str] = field(default_factory=list)
+    # Tell the model where Protect saw each subject, in place of Keystone's own close-ups. For small models that crop.
+    detector_boxes: bool = False
     # provider openvino only: device ("" = acceleration.openvino_device), where models are kept
     # (default <state_dir>/models/vision) and whether a missing model is downloaded on first use.
     device: str = ""
@@ -478,6 +480,7 @@ class SttConfig:
     cuda_encoder: bool = False  # Requires fp32 and acceleration.provider: cuda
     window_seconds: float = 0.0  # openai only: JSON text with approximate window timestamps
     allowed_cameras: list[str] = field(default_factory=list)
+    after_captions: bool = False  # Wait up to 45 s for live captions, for hosts that cannot do both at once
 
     def allows_camera(self, camera_id: str | None) -> bool:
         return camera_allowed(self.allowed_cameras, camera_id)

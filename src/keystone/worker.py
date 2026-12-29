@@ -531,17 +531,28 @@ class _QueuedJob:
         return " ".join(parts)
 
 
+#: Longest that stt.after_captions keeps speech waiting. Protect gives up after 120 s.
+_SPEECH_HOLD_SECONDS = 45.0
+
+
 class _LiveJobQueue(asyncio.PriorityQueue[_QueuedJob]):
     """Bounded live queue with nonblocking admission and dispatch."""
 
-    def get_runnable(self, *, allow_captions: bool) -> _QueuedJob | None:
+    def get_runnable(self, *, allow_captions: bool, speech_after: float = 0.0) -> _QueuedJob | None:
+        """``speech_after``: leave speech admitted after this monotonic time in the queue."""
         if self.empty():
             return None
-        if allow_captions or self._queue[0].operation not in _EVENT_CAPTIONS:
+
+        def waits(job: _QueuedJob) -> bool:
+            if job.operation in _EVENT_CAPTIONS:
+                return not allow_captions
+            return bool(speech_after) and job.operation == "speechToText" and job.admitted_at > speech_after
+
+        if not waits(self._queue[0]):
             return self.get_nowait()
 
-        # Only scan the heap when its head is waiting on caption capacity.
-        job = min((j for j in self._queue if j.operation not in _EVENT_CAPTIONS), default=None)
+        # Only scan the heap when its head is waiting.
+        job = min((j for j in self._queue if not waits(j)), default=None)
         if job is not None:
             self._queue.remove(job)
             heapq.heapify(self._queue)
@@ -1037,6 +1048,52 @@ def _meta_observations(body: dict[str, Any]) -> list[TrackObservation]:
 def caption_evidence(body: dict[str, Any], timestamps: Sequence[int], max_side: int) -> CaptionEvidence:
     """Pick up to two exact-time crops from Protect's detector metadata."""
     return select_caption_evidence(_meta_observations(body), timestamps, max_side)
+
+
+#: How far from the caption's moment a detector box may be, and how many earlier events make a box part of the scene.
+_BOX_WINDOW_MS = 1000
+_FIXTURE_EVENTS = 3
+
+
+class _SceneBoxes:
+    """Protect's detector boxes as one prompt line, without things that never move.
+
+    A toy or a statue can be "an animal" in every event. Its box does not move between events, so it is part of the
+    scene and must not become the subject.
+    """
+
+    def __init__(self) -> None:
+        self._seen: dict[str, deque[dict[tuple[str, Region], None]]] = {}
+
+    @staticmethod
+    def _same(a: Region, b: Region) -> bool:
+        inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+        union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+        return union > 0 and inter / union >= 0.6
+
+    def line(self, camera_id: str, body: dict[str, Any], ts: int | None) -> str:
+        observations = _meta_observations(body)
+        history = self._seen.setdefault(camera_id, deque(maxlen=20))
+        best: dict[tuple[str, int], TrackObservation] = {}
+        for o in observations:
+            key = (o.subject, o.track_id)
+            if ts is not None and abs(o.timestamp_ms - ts) > _BOX_WINDOW_MS:
+                continue
+            if key not in best or (
+                ts is not None and abs(o.timestamp_ms - ts) < abs(best[key].timestamp_ms - ts)
+            ):
+                best[key] = o
+        parts = []
+        for o in sorted(best.values(), key=lambda o: -o.confidence)[:8]:
+            fixture = o.subject != "person" and _FIXTURE_EVENTS <= sum(
+                any(kind == o.subject and self._same(box, o.box) for kind, box in event) for event in history
+            )
+            if not fixture:
+                percent = o.confidence * 100 if o.confidence <= 1 else o.confidence
+                parts.append(f"{o.subject} {' '.join(f'{v:.3f}' for v in o.box)} {percent:.0f}")
+        if observations:
+            history.append({(o.subject, o.box): None for o in observations})
+        return f"Detector boxes: {'; '.join(parts)}." if parts else ""
 
 
 def _log_index_metadata(
@@ -1687,6 +1744,8 @@ class WorkerService:
         self._tasks: list[asyncio.Task[None]] = []
         self._session: aiohttp.ClientSession | None = None
         self._vlm_gate = _VlmGate(config.vision.max_concurrency)
+        self._scene_boxes = _SceneBoxes()
+        self._speech_timer: asyncio.TimerHandle | None = None
         self._verify_vectors: dict[str, list[float]] | None = None
         self._export_retry_delays: tuple[float, ...] = (0.0, 3.0, 6.0)
 
@@ -3393,13 +3452,18 @@ class WorkerService:
         if not self._queue.empty():
             # Leave excess captions queued so an on-demand job can claim the next
             # vision slot instead of waiting behind captions already on the semaphore.
+            hold_speech = self.config.stt.after_captions and self._active_captions > 0
             job = self._queue.get_runnable(
                 allow_captions=(
                     self._active_captions < max(1, self.config.vision.max_concurrency)
                     or not self._retain_event_captions
-                )
+                ),
+                speech_after=time.monotonic() - _SPEECH_HOLD_SECONDS if hold_speech else 0.0,
             )
             if job is None:
+                if hold_speech and not self._speech_timer:
+                    # Look again soon: its wait can end while the caption is still running.
+                    self._speech_timer = asyncio.get_running_loop().call_later(5.0, self._end_speech_wait)
                 return None
             if self._queue.empty():
                 self._live_queue_empty.set()
@@ -3407,6 +3471,10 @@ class WorkerService:
         if self.retro_active < self._retro_concurrency and not self._retro_queue.empty():
             return self._retro_queue.get_nowait(), True
         return None
+
+    def _end_speech_wait(self) -> None:
+        self._speech_timer = None
+        self._work_ready.set()
 
     async def _next_job(self) -> tuple[_QueuedJob, bool]:
         while True:
@@ -4314,7 +4382,7 @@ class WorkerService:
         )
 
         evidence = CaptionEvidence()
-        if sample_detections and not self.config.vision.custom_prompt.strip():
+        if sample_detections and not self.config.vision.custom_prompt.strip() and not self.config.vision.detector_boxes:
             evidence = caption_evidence(body, caption_ts, self.config.vision.max_image_side)
         detail_boxes = evidence.details
         single_animal = evidence.single_subject == "animal" and protect_types == {"animal"}
@@ -4664,6 +4732,8 @@ class WorkerService:
                     ).strip()
                 if position_hint:
                     hint = f"{hint} {position_hint}".strip()
+                if self.config.vision.detector_boxes:
+                    hint = f"{hint} {self._scene_boxes.line(camera_id, body, caption_ts[0])}".strip()
                 propagated_person: Identity | None = None
                 prop_person_origin: tuple[int, float] | None = None
                 propagated_vehicle: Identity | None = None
@@ -5360,6 +5430,8 @@ class WorkerService:
                     queries=query_embeddings,
                     trigger_objects=trigger_objects,
                 )
+                if self.config.vision.detector_boxes:
+                    hint = f"{hint} {self._scene_boxes.line(camera_id, body, None)}".strip()
                 people_labels, vehicle_labels = _split_identity_prompt_labels(identities)
                 vlm_result = await self._vlm_gate.describe_caption(
                     slot,
