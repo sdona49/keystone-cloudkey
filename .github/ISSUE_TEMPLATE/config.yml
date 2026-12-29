@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/sdona49/keystone-cloudkey/security/advisories/new
+    about: Please report these privately, not as an issue.
+  - name: Keystone on other hardware
+    url: https://github.com/seeARMS/keystone/issues
+    about: This repository only covers the UniFi Cloud Key Gen1.

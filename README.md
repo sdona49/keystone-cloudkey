@@ -1,8 +1,14 @@
 # Keystone on a UniFi Cloud Key Gen1
 
+[![CI](https://github.com/sdona49/keystone-cloudkey/actions/workflows/ci.yml/badge.svg)](https://github.com/sdona49/keystone-cloudkey/actions/workflows/ci.yml)
+
 Turns a UniFi Cloud Key Gen1 (UC-CK) into a virtual AI Key for UniFi Protect, using
 [Keystone](https://github.com/seeARMS/keystone). Search, faces and licence plates work. Written descriptions and
 speech-to-text do not: the hardware is too slow. Not made, supported or endorsed by Ubiquiti.
+
+**Before you install:** this switches UniFi Network off on the Cloud Key, runs as root, updates itself from this
+repository every week, and may void Ubiquiti's support for the device. It has been tested on one Cloud Key.
+[SECURITY.md](SECURITY.md) says what to think about first.
 
 ## Install
 1. **Move UniFi Network off this Cloud Key first** if it manages your network. The installer switches it off.
@@ -11,6 +17,14 @@ speech-to-text do not: the hardware is too slow. Not made, supported or endorsed
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sdona49/keystone-cloudkey/main/install.sh | bash
+```
+
+   To read the script before you run it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sdona49/keystone-cloudkey/main/install.sh -o install.sh
+less install.sh
+bash install.sh
 ```
 
 4. In UniFi Protect, open **UniFi Devices** and adopt the AI Key. If it asks for a login, use `ubnt` / `ubnt`.
@@ -26,14 +40,16 @@ address stays, in `/srv/keystone-mac`, so a reinstall is the same device to Prot
 entry after a reinstall, remove it, then adopt again.
 
 **Model licences:** MobileCLIP2 (search) and InsightFace (faces) are for non-commercial research only. The installer
-downloads them from their original sources and asks you to accept that you are responsible for complying.
+downloads them from their original sources and asks you to accept that you are responsible for complying. See
+[THIRD_PARTY.md](THIRD_PARTY.md) for everything else.
 
 **Do not hold reset while applying power.** Ubiquiti's own reset may run and erase Keystone.
 
 ## What is here
 - `install.sh`, `install/`: the installer, and the checksums of everything it downloads.
 - `deploy/`: config, systemd units and scripts installed under `/srv/keystone`.
-- `tools/`: conversion, test and benchmark scripts. `tools/BUILDING.md` covers the compiled files.
+- `tools/`: conversion, test and benchmark scripts. [tools/BUILDING.md](tools/BUILDING.md) covers the compiled files.
+- `licenses/`: licence texts for the compiled files in the release `binaries-1`.
 - `cloudkey` branch: Keystone's source plus our commits. Updates replay these onto each new release.
 
 ## Updates
@@ -70,10 +86,14 @@ Behaves like a real AI Key. `controller.host: auto` learns the console from its 
 ## Tested
 On one real UC-CK with Protect 7.4.119: install, uninstall, reinstall, Remove, button reset, Adopt after each, and events
 indexed afterwards. With
-synthetic releases: install, rollback and a killed install.
+synthetic releases: install, rollback and a killed install. The light with simulated readings, and by eye while adopted.
 
-Not tested: a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
+Not tested: a full reinstall with the latest scripts, a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
+
+## Help and contributing
+Open an issue for a bug in this port, and report security problems privately as [SECURITY.md](SECURITY.md) says.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers changes and the checks to run.
 
 ## Licence
-Apache-2.0, like Keystone. The compiled files and models have their own licences; see `tools/BUILDING.md` and
-`install/models/mobileclip2-s0`.
+[Apache-2.0](LICENSE), like Keystone. The compiled files and models have their own licences; see
+[THIRD_PARTY.md](THIRD_PARTY.md).
