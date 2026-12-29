@@ -44,6 +44,7 @@ LOG = logging.getLogger(__name__)
 CLIP_MODEL_NAME = "clip-ViT-L-14"
 OPENAI_CLIP_MODEL = "openai-vit-l-14"
 LAION_CLIP_MODEL = "laion-vit-l-14"
+MOBILECLIP_MODEL = "mobileclip2-s0"  # 512-dim, zero-padded to 768; for hosts too slow for ViT-L/14
 LAION_CLIP_HF_REPO = "immich-app/ViT-L-14__laion2b-s32b-b82k"
 CLIP_FILE_SHA256: dict[str, str] = {
     "tokenizer.json": CLIP_INT8_SHA256["tokenizer.json"],
@@ -66,9 +67,17 @@ LAION_CLIP_FILE_SHA256 = {
     "textual/model.onnx": "6e2f5898775541b21035d50926d98adefbf289d1416c2076bced0eae0d08c386",
     "visual/model.onnx": "8c9582839bf76c0dbfc1b3a06aabb75cc88a00b50a6ce2d964c5f98d9e4b6ad4",
 }
+MOBILECLIP_FILE_SHA256 = {
+    "tokenizer.json": "b556ac8c99757ffb677208af34bc8c6721572114111a6e0aaf5fa69ff0b8d842",
+    "text_model_quantized.onnx": "4eac03c0dde9e1ed782b91ce9e50f2819e1f062eed0f19b9d4ca72154026cfee",
+    "vision_model.onnx": "13d20ebfa8a8f63890eb2727fe4dc63009ff970f43e0f7d9d2ed999659f70c8a",
+}
 CLIP_MODEL_SOURCES: dict[str, tuple[str, str, dict[str, str]]] = {
     OPENAI_CLIP_MODEL: (DEFAULT_CLIP_HF_REPO, CLIP_HF_REVISION, CLIP_FILE_SHA256),
     LAION_CLIP_MODEL: (LAION_CLIP_HF_REPO, LAION_CLIP_HF_REVISION, LAION_CLIP_FILE_SHA256),
+    MOBILECLIP_MODEL: (
+        "felixhrdyn/mobileclip2-s0-onnx", "99ca0cde6c76c0c56fcfeace07eb3a340ba17fc0", MOBILECLIP_FILE_SHA256
+    ),
 }
 _CLIP_CONTEXT = 77
 _CLIP_BOS_ID = 49406
@@ -98,7 +107,7 @@ _QUANTIZATION_ALIASES = {"float32": "fp32", "float16": "fp16", "": "fp32"}
 def normalize_clip_model(value: str, *, backend: str = "clip") -> str:
     """Normalize the profile name, including ViT-L/14 and underscore spellings."""
     key = str(value).strip().lower().replace("_", "-").replace("/", "-")
-    key = {"openai": OPENAI_CLIP_MODEL, "laion": LAION_CLIP_MODEL}.get(key, key)
+    key = {"openai": OPENAI_CLIP_MODEL, "laion": LAION_CLIP_MODEL, "mobileclip": MOBILECLIP_MODEL}.get(key, key)
     if key not in CLIP_MODEL_SOURCES:
         raise ValueError(
             f"Unsupported embeddings.model {value!r}; choose one of {', '.join(CLIP_MODEL_SOURCES)}"
@@ -135,6 +144,8 @@ def clip_model_files(
     """Relative repo paths (tokenizer, text model, vision model) for a CLIP profile."""
     model = normalize_clip_model(model)
     quantization = normalize_quantization(quantization, model=model)
+    if model == MOBILECLIP_MODEL:
+        return "tokenizer.json", "text_model_quantized.onnx", "vision_model.onnx"
     if model == LAION_CLIP_MODEL:
         return "textual/tokenizer.json", "textual/model.onnx", "visual/model.onnx"
     suffix = CLIP_QUANTIZATIONS[quantization]
@@ -179,20 +190,29 @@ def l2_normalize(values: Any, expected_dim: int = CLIP_DIM) -> list[float]:
     return _l2_normalize(values, expected_dim)
 
 
-def preprocess_clip_image(img: Image.Image, *, model: str = OPENAI_CLIP_MODEL) -> np.ndarray:
+def _clip_vector(row: np.ndarray) -> list[float]:
+    """Normalize to CLIP_DIM. Zero-padding a shorter embedding leaves every cosine unchanged."""
+    return l2_normalize(np.pad(row, (0, CLIP_DIM - row.size)).tolist(), CLIP_DIM)
+
+
+def preprocess_clip_image(
+    img: Image.Image, *, model: str = OPENAI_CLIP_MODEL, size: int = CLIP_IMAGE_SIZE
+) -> np.ndarray:
     """CLIP ViT-L/14 preprocessing: shortest side 224 bicubic, center crop, normalize CHW."""
     rgb = img.convert("RGB")
     w, h = rgb.size
-    scale = CLIP_IMAGE_SIZE / min(w, h)
+    scale = size / min(w, h)
     rgb = rgb.resize(
-        (max(CLIP_IMAGE_SIZE, round(w * scale)), max(CLIP_IMAGE_SIZE, round(h * scale))),
+        (max(size, round(w * scale)), max(size, round(h * scale))),
         Image.Resampling.BICUBIC,
     )
     rw, rh = rgb.size
-    left = (rw - CLIP_IMAGE_SIZE) // 2
-    top = (rh - CLIP_IMAGE_SIZE) // 2
-    rgb = rgb.crop((left, top, left + CLIP_IMAGE_SIZE, top + CLIP_IMAGE_SIZE))
+    left = (rw - size) // 2
+    top = (rh - size) // 2
+    rgb = rgb.crop((left, top, left + size, top + size))
     pixels = np.asarray(rgb, dtype=np.float32) / 255.0
+    if model == MOBILECLIP_MODEL:
+        return pixels.transpose(2, 0, 1)
     mean, std = (0.5, 0.5) if model == LAION_CLIP_MODEL else (_CLIP_MEAN, _CLIP_STD)
     pixels = (pixels - mean) / std
     return pixels.transpose(2, 0, 1)
@@ -375,7 +395,8 @@ class ClipOnnxEmbedder:
             return sess, provider
         try:
             if encoder == "vision":
-                sample = np.zeros((1, 3, CLIP_IMAGE_SIZE, CLIP_IMAGE_SIZE), dtype=np.float32)
+                size = 256 if self.clip_model == MOBILECLIP_MODEL else CLIP_IMAGE_SIZE
+                sample = np.zeros((1, 3, size, size), dtype=np.float32)
                 feed = {sess.get_inputs()[0].name: sample}
             else:
                 feed = _clip_text_feed(
@@ -538,6 +559,7 @@ class ClipOnnxEmbedder:
         eos_id = token_to_id("<|endoftext|>") if callable(token_to_id) else None
         if eos_id is None:
             eos_id = _CLIP_EOS_ID
+        pad_id = 0 if self.clip_model == MOBILECLIP_MODEL else eos_id  # OpenCLIP pads with 0
         encode_batch = getattr(self._tokenizer, "encode_batch", None)
         step = 1 if inputs[0].shape[0] == 1 else max(1, int(batch_size))
         results: list[list[float]] = []
@@ -548,10 +570,10 @@ class ClipOnnxEmbedder:
                 if callable(encode_batch)
                 else [self._tokenizer.encode(t) for t in chunk]
             )
-            feed = _clip_text_feed(inputs, [enc.ids for enc in encodings], pad_id=eos_id)
+            feed = _clip_text_feed(inputs, [enc.ids for enc in encodings], pad_id=pad_id)
             embeds = sess.run([output_name], feed)[0]
             for row in embeds:
-                results.append(l2_normalize(row.tolist(), CLIP_DIM))
+                results.append(_clip_vector(row))
         return results
 
     def _encode_image_crops_sync(
@@ -567,10 +589,17 @@ class ClipOnnxEmbedder:
                 right = max(left + 1, min(w, round(x2 * w)))
                 bottom = max(top + 1, min(h, round(y2 * h)))
                 tensors.append(
-                    preprocess_clip_image(img.crop((left, top, right, bottom)), model=self.clip_model)
+                    preprocess_clip_image(
+                        img.crop((left, top, right, bottom)), model=self.clip_model, size=self._image_size
+                    )
                 )
         embeds = self._run_vision(np.stack(tensors).astype(np.float32))
-        return [l2_normalize(row.tolist(), CLIP_DIM) for row in embeds]
+        return [_clip_vector(row) for row in embeds]
+
+    @property
+    def _image_size(self) -> int:
+        size = self._vision_sess.get_inputs()[0].shape[-1] if self.clip_model == MOBILECLIP_MODEL else 0
+        return size if isinstance(size, int) and size > 0 else CLIP_IMAGE_SIZE
 
     def _run_vision(self, batch: np.ndarray) -> np.ndarray:
         sess = self._vision_sess
@@ -596,7 +625,7 @@ class ClipOnnxEmbedder:
             try:
                 with Image.open(BytesIO(data)) as img:
                     img.load()
-                    tensors.append(preprocess_clip_image(img, model=self.clip_model))
+                    tensors.append(preprocess_clip_image(img, model=self.clip_model, size=self._image_size))
                 slots.append(idx)
             except Exception as exc:  # PIL raises many types for truncated/corrupt bytes
                 LOG.debug("Skipping undecodable image #%d (%d bytes): %s", idx, len(data), exc)
@@ -605,7 +634,7 @@ class ClipOnnxEmbedder:
             batch = np.stack(tensors[start : start + CLIP_MAX_BATCH]).astype(np.float32)
             embeds = self._run_vision(batch)
             for offset, row in enumerate(embeds):
-                out[slots[start + offset]] = l2_normalize(row.tolist(), CLIP_DIM)
+                out[slots[start + offset]] = _clip_vector(row)
         return out
 
     async def embed_images_batch(self, images: list[bytes]) -> list[list[float] | None]:

@@ -906,6 +906,7 @@ class Config:
         from .embedder import (
             CLIP_MODEL_SOURCES,
             LAION_CLIP_MODEL,
+            MOBILECLIP_MODEL,
             normalize_clip_model,
             normalize_quantization,
         )
@@ -917,7 +918,9 @@ class Config:
         default_repo = CLIP_MODEL_SOURCES[emb.model][0]
         emb.hf_repo = str(emb.hf_repo or "").strip() or default_repo
         if not emb.model_dir:
-            dirname = "clip-vit-l-14-laion2b" if emb.model == LAION_CLIP_MODEL else "clip-vit-l-14"
+            dirname = {LAION_CLIP_MODEL: "clip-vit-l-14-laion2b", MOBILECLIP_MODEL: MOBILECLIP_MODEL}.get(
+                emb.model, "clip-vit-l-14"
+            )
             if emb.hf_repo != default_repo:
                 repo_hash = hashlib.sha256(emb.hf_repo.encode("utf-8")).hexdigest()[:12]
                 dirname = f"{dirname}-{repo_hash}"
