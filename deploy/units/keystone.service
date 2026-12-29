@@ -5,8 +5,10 @@ Wants=keystone-postgres.service network-online.target
 After=keystone-mounts.service keystone-postgres.service network-online.target
 Conflicts=unifi.service
 [Service]
+ExecStartPre=/srv/keystone/bin/factory-reset.sh
 ExecStart=/srv/keystone/bin/run.sh keystone run
 KillMode=mixed
+TimeoutStartSec=300
 TimeoutStopSec=60
 Restart=always
 RestartSec=10

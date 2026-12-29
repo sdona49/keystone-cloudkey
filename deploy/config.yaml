@@ -3,7 +3,7 @@ state_dir: /var/lib/keystone
 log_level: INFO
 ffmpeg_path: /opt/ffmpeg
 controller:
-  host: 192.0.2.1  # your Protect console
+  host: auto                  # learned from the console that adopts it
   media_max_bytes: 134217728
 device:
   hostname: keystone

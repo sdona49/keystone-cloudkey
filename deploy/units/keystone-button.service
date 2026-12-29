@@ -1,0 +1,9 @@
+[Unit]
+Description=Reset button for Keystone (replaces Ubiquiti's storage wipe)
+RequiresMountsFor=/srv/keystone
+[Service]
+ExecStart=/usr/bin/python3 /srv/keystone/bin/button.py
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

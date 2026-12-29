@@ -19,6 +19,14 @@ Everything runs on the Cloud Key, with no other machine involved.
 
 The Debian packages, ncnn, pgvector and models are fixed. A release that needs newer ones is skipped.
 
+## Adoption and reset
+Behaves like a real AI Key. `controller.host: auto` learns the console from its adoption request.
+
+- **Remove in Protect** or **hold reset 5-10 s**: factory default. Erases console, faces, history and search index;
+  keeps the MAC, models, software and updater. A 1-4 s press reboots.
+- Ubiquiti's own button handler is off (`infctld -n`), because its reset reformats the storage Keystone lives on.
+- `tools/pair.sh` tests adopt, remove, reset and re-adopt between two mock consoles on loopback.
+
 ## Not included
 Models, compiled libraries and the root filesystem. MobileCLIP2 is under Apple's research-only model licence, so it must
 not be published here. Private keys, adoption state and the real console address also stay on the device.

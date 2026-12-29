@@ -1,7 +1,6 @@
 #!/bin/bash
 # First-time database setup, run once on the Cloud Key.
 set -e
-HOST=$(sed -n 's/^  host: *//p' /srv/keystone/root/etc/keystone/config.yaml | head -1); [ -n "$HOST" ] || { echo 'set controller.host in config.yaml first'; exit 1; }
 R=/srv/keystone/root; P=/var/lib/postgresql/17; B=/usr/lib/postgresql/17/bin
 pg() { chroot --userspec=5432:5432 --groups=5432 $R /usr/bin/env -i PATH=/usr/bin LC_ALL=C.UTF-8 HOME=/tmp "$@"; }
 [ -e $R$P/PG_VERSION ] && { echo "database already exists"; exit 0; }
@@ -23,7 +22,7 @@ C
 cat > $R$P/pg_hba.conf <<C
 local   all             postgres                          peer
 local   all             keystone                          peer
-hostssl unifi-protect   unifi-protect   $HOST/32   scram-sha-256
+hostssl unifi-protect   unifi-protect   all        scram-sha-256
 host    all             all             0.0.0.0/0         reject
 host    all             all             ::/0              reject
 C
