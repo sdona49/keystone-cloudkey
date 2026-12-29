@@ -1,11 +1,14 @@
 """controller.host: auto adopts like a factory-default AI Key."""
 
 import asyncio
+import os
+import signal
 
 import aiohttp
 import pytest
 from test_control import _answer_timesync, _control_fixture, _post_adopt, _wait_until
 
+from keystone.app import KeystoneRuntime
 from keystone.config import Config
 from keystone.control import controller_hostname
 
@@ -43,8 +46,69 @@ def test_auto_host_config(tmp_path, monkeypatch):
     aiport = Config(state_dir=tmp_path)
     aiport.controller.host = "auto"
     aiport.aiport.enabled = True
-    with pytest.raises(ValueError, match="AI Key only"):
+    aiport.device.enabled = False
+    with pytest.raises(ValueError, match="needs the AI Key"):
         aiport.resolve_defaults()
+
+
+async def test_ai_port_waits_for_the_console_that_adopts_the_ai_key(tmp_path, monkeypatch):
+    monkeypatch.setattr("keystone.config.detect_local_ip", lambda _host: "127.0.0.1")
+    monkeypatch.setattr("keystone.app.load_or_pin_fingerprint", lambda *_a, **_k: ("0" * 64, True))
+    started, killed = [], []
+
+    class FakePort:
+        mac, adopted, advertise_ip = "00005E005301", False, "127.0.0.1"
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def start(self):
+            started.append(True)
+
+        async def stop(self):
+            return True
+
+        async def wait_for_detection_idle(self, *_args):
+            return True
+
+        def get_discovery_info(self):
+            return {}
+
+    monkeypatch.setattr("keystone.app.AiPortService", FakePort)
+    monkeypatch.setattr("keystone.app.os.kill", lambda *args: killed.append(args))
+
+    monkeypatch.setattr("keystone.app.AI_PORT_RESTART_S", 0)
+
+    async def run(host, check):
+        cfg = Config(state_dir=tmp_path)
+        cfg.controller.host = "auto"
+        cfg.device.advertise_ip = cfg.device.bind_host = "127.0.0.1"
+        cfg.device.mgmt_port = 0
+        cfg.aiport.enabled = True
+        cfg.embeddings.enabled = cfg.faces.enabled = cfg.web.enabled = False
+        cfg.vision.provider = "disabled"
+        app = KeystoneRuntime(cfg)
+        app.store.state["management"] = {"hosts": [f"{host}:7442"]} if host else None
+        await app.start()
+        try:
+            await check(app)
+        finally:
+            await app.stop()
+
+    async def waits(app):
+        assert app.aiport is None and not started
+        await app.control.on_controller_learned("1" * 64)
+        await asyncio.sleep(0.05)
+        assert killed == [(os.getpid(), signal.SIGTERM)]
+
+    async def runs(app):
+        assert started and app.config.controller.host == "127.0.0.1"
+        await app.control.on_controller_learned("1" * 64)
+        await asyncio.sleep(0.05)
+        assert len(killed) == 1
+
+    await run("", waits)
+    await run("127.0.0.1", runs)
 
 
 async def test_first_console_to_adopt_is_learned_and_then_kept(tmp_path):

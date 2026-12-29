@@ -460,6 +460,16 @@ def test_analyzer_snapshot_filter_graphs():
     )
 
 
+def test_keyframes_only_skips_the_frames_in_between():
+    common = dict(ffmpeg_path="ffmpeg", stream_url="rtsp://192.0.2.10/s1", detect_fps=1.0, analyze_max_width=640)
+    assert Config().aiport.analyze_keyframes_only is False
+    assert "-skip_frame" not in build_analyzer_ffmpeg_args(**common)
+    args = build_analyzer_ffmpeg_args(**common, keyframes_only=True)
+    assert args.index("-skip_frame") < args.index("-i")  # a decoder option, so it must come before the input
+    assert args[args.index("-skip_frame") + 1] == "nokey"
+    assert args[args.index("-threads") + 1] == "1"
+
+
 def test_snapshot_output_keeps_detector_output_last_for_camera_clock():
     args = build_analyzer_ffmpeg_args(
         ffmpeg_path="ffmpeg",

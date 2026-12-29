@@ -580,11 +580,14 @@ class AiPortConfig:
     restream_tls: bool = False
     username: str = "ubnt"
     password: str = "ubnt"
-    detector_variant: str = "yolox_m"  # "yolox_tiny" (416px) | "yolox_s"/"yolox_m"/"yolox_l" (640px)
+    detector_variant: str = "yolox_m"  # "yolox_nano"/"yolox_tiny" (416px) | "yolox_s"/"yolox_m"/"yolox_l" (640px)
     detector_model_dir: str = ""  # Defaults to <state_dir>/models/yolox
     detector_auto_download: bool = True
     detector_threads: int = 2
     detect_fps: float = 1.0
+    # Decode only key frames for detection, which saves most of the decoding on hosts without a video
+    # decoder. Detection then sees a new picture once per key frame interval of the camera.
+    analyze_keyframes_only: bool = False
     camera_clock: str = ""  # Experimental: ALL or one Protect camera device ID
     camera_motion_events: str = "off"
     onvif_motion_sources: dict[str, OnvifMotionSource] = field(default_factory=dict)
@@ -713,8 +716,8 @@ class Config:
         if not self.ffmpeg_path:
             self.ffmpeg_path = resolve_tool("ffmpeg") or "/usr/bin/ffmpeg"
         if self.controller.host.strip().lower() == "auto":
-            if self.aiport.enabled or not self.device.enabled:
-                raise ValueError("controller.host: auto supports the AI Key only, not the AI Port")
+            if not self.device.enabled:
+                raise ValueError("controller.host: auto needs the AI Key; an AI Port alone cannot learn the console")
             self.controller.learn_host = True
             self.controller.host = ""
         if not self.device.advertise_ip:

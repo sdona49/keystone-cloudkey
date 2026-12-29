@@ -54,6 +54,10 @@ from .worker import ACTIVITY_MAX_ITEMS, WorkerService
 LOG = logging.getLogger(__name__)
 
 
+#: Seconds between learning the console and the restart that starts the AI Port for it.
+AI_PORT_RESTART_S = 60.0
+
+
 class KeystoneRuntime:
     """Top-level lifecycle manager for all Keystone services."""
 
@@ -527,6 +531,10 @@ class KeystoneRuntime:
                     await self.search.repin(fingerprint)
                 if self.worker is not None:
                     await self.worker.repin(fingerprint)
+                if self.config.aiport.enabled and self.aiport is None:
+                    # The AI Port pins the console at startup. Restart once this adoption has settled.
+                    LOG.info("Restarting in a minute to start the AI Port for the console that adopted this AI Key")
+                    asyncio.get_running_loop().call_later(AI_PORT_RESTART_S, os.kill, os.getpid(), signal.SIGTERM)
 
             self.control = ControlService(
                 self.config,
@@ -642,7 +650,9 @@ class KeystoneRuntime:
         if self.worker is not None:
             await self.worker.start()
 
-        if self.config.aiport.enabled:
+        if self.config.aiport.enabled and controller.learn_host and not controller.host:
+            LOG.info("The AI Port starts after a console adopts this AI Key")
+        elif self.config.aiport.enabled:
             def _on_aiport_reset() -> None:
                 if self.discovery is not None:
                     self.discovery.ensure_unicast_announce_loop()

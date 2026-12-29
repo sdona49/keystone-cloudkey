@@ -625,6 +625,7 @@ def build_analyzer_ffmpeg_args(
     stream_width: int = 1920,
     stream_height: int = 1080,
     stdin_flv: bool = False,
+    keyframes_only: bool = False,
 ) -> list[str]:
     """Build the AI Port analyzer ffmpeg command (with optional hardware decode).
 
@@ -638,6 +639,8 @@ def build_analyzer_ffmpeg_args(
     hw_decode = hwaccel_backend == "videotoolbox" or bool(vaapi_device)
     decode_threads = 2 if hw_decode or stream_width * stream_height <= 1920 * 1088 else 4
     replay = stream_url == "pipe:0" and not stdin_flv
+    if keyframes_only:
+        decode_threads = 1  # frame threads only delay a decoder that skips the frames in between
     args = [
         ffmpeg_path,
         "-nostdin",
@@ -654,6 +657,7 @@ def build_analyzer_ffmpeg_args(
         "1",
         "-filter_complex_threads",
         "1",
+        *(["-skip_frame", "nokey"] if keyframes_only else []),
     ]
     if replay:
         args.extend(["-f", "flv", "-probesize", "32", "-analyzeduration", "1"])
@@ -2937,8 +2941,8 @@ class AiPortService:
         LOG.warning(
             "AI Port analysis for %s fell behind live video, so Keystone dropped the queued video "
             "and missed any detections in it. This host decodes and analyzes video slower than "
-            "real time: turn on hardware acceleration, set aiport.detector_variant: yolox_tiny and "
-            "aiport.analyze_max_width: 640, or pair fewer cameras.",
+            "real time: turn on hardware acceleration, set aiport.detector_variant: yolox_nano, "
+            "aiport.analyze_max_width: 640 and aiport.analyze_keyframes_only: true, or pair fewer cameras.",
             cam.device_id,
         )
 
@@ -4664,6 +4668,7 @@ class AiPortService:
                     stream_width=cam.width,
                     stream_height=cam.height,
                     stdin_flv=local is not None,
+                    keyframes_only=self.config.aiport.analyze_keyframes_only,
                 )
                 if use_camera_clock and time.monotonic() >= camera_clock_retry_at:
                     camera_clock = CameraClock()
