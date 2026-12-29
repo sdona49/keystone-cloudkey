@@ -1,3 +1,4 @@
+#!/bin/bash
 B=/srv/keystone; R=$B/root; T=/tmp/pair; L=/usr/lib/arm-linux-gnueabihf; P=/usr/lib/postgresql/17/bin
 pg() { chroot --userspec=5432:5432 --groups=5432 $R /usr/bin/env -i PATH=/usr/bin LC_ALL=C.UTF-8 HOME=/tmp "$@"; }
 ks() { chroot --userspec=10001:10001 --groups=10001 $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin LC_ALL=C.UTF-8 HOME=$T PYTHONPATH=$T/src PYTHONDONTWRITEBYTECODE=1 KEYSTONE_CONFIG=$T/config.yaml KEYSTONE_NCNN_LIB=/opt/libncnn.so LD_LIBRARY_PATH=$L/openblas-pthread:$L/blas:$L/lapack "$@"; }

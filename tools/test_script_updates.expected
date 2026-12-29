@@ -1,0 +1,32 @@
+1 unchanged
+continued with the old updater
+   restarts: 0 skip: 
+2 file dropped upstream
+continued with the old updater
+   restarts: 0 skip: 
+3 new clock.sh
+updated the scripts: bin/clock.sh
+HANDED-OVER
+   restarts: 1 skip: 
+# v2
+continued with the old updater
+   restarts: 1 skip: 
+run.sh is damaged; keeping the current scripts
+continued with the old updater
+   restarts: 0 skip: 
+   kept
+5 new scripts break it
+failed: Keystone did not reconnect with the new scripts; put the old ones back
+   restarts: 2 skip: scripts HASH
+   restored
+these scripts already failed here; waiting for newer ones
+continued with the old updater
+   restarts: 2 skip: scripts HASH
+6 no download
+could not check for newer scripts; keeping the current ones
+continued with the old updater
+   restarts: 0 skip: 
+7 incomplete
+the downloaded scripts are incomplete; keeping the current ones
+continued with the old updater
+   restarts: 0 skip: 
