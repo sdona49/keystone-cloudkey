@@ -171,7 +171,8 @@ files() {
 
 undo() {
   trap - EXIT; say "Something went wrong; switching UniFi Network back on"
-  systemctl disable --now keystone-update.timer keystone-update-version.timer keystone-button keystone keystone-postgres keystone-clock >/dev/null 2>&1 || true
+  systemctl disable --now keystone-update.timer keystone-update-version.timer keystone-button keystone keystone-postgres keystone-clock \
+    keystone-update-recover >/dev/null 2>&1 || true
   systemctl stop keystone-mounts >/dev/null 2>&1 || true
   (cd /run && ubnt-systool resetbutton true) || true
   rm -rf $R/var/lib/postgresql/17   # half-made database; a retry starts clean
@@ -184,7 +185,7 @@ switch_over() {
   trap undo EXIT; trap '' HUP PIPE; trap 'exit 1' INT TERM
   systemctl stop unifi; systemctl mask unifi >/dev/null 2>&1
   cp $B/units/* /etc/systemd/system/; systemctl daemon-reload
-  systemctl start keystone-mounts
+  systemctl restart keystone-mounts   # restart: an earlier install may have left it marked as running
   $B/bin/setup-pg.sh
   # Ubiquiti's own button handler must be off before ours is on: its reset would erase Keystone.
   (cd /run && ubnt-systool resetbutton false); [ "$(ubnt-systool resetbutton)" = disabled ]

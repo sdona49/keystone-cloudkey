@@ -3,7 +3,8 @@
 [ "$1" = --yes ] || { echo "This deletes Keystone and its data. Run: $0 --yes"; exit 1; }
 systemctl disable --now keystone-update.timer keystone-update-version.timer; systemctl disable keystone-update-recover; systemctl stop keystone-update keystone-update-version
 systemctl disable --now keystone-button; ubnt-systool resetbutton true   # Ubiquiti's own reset again
-systemctl disable --now keystone keystone-postgres keystone-mounts keystone-clock
+systemctl disable --now keystone keystone-postgres keystone-clock
+systemctl stop keystone-mounts   # it has no [Install] section, so disable --now leaves it marked as running
 /srv/keystone/bin/clock.sh stop; /srv/keystone/bin/mounts.sh down
 grep -q /srv/keystone /proc/mounts && { echo "Still mounted, nothing deleted:"; grep /srv/keystone /proc/mounts; exit 1; }
 rm -f /etc/systemd/system/keystone{,-button,-postgres,-mounts,-clock,-update,-update-version,-update-recover}.service /etc/systemd/system/keystone-update{,-version}.timer; systemctl unmask unifi; systemctl daemon-reload
