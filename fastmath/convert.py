@@ -8,41 +8,7 @@ import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
-STEPS, NR, RUN = 16, 16, 32
-
-
-def quantize(w, run=RUN):
-    """w [K, N] -> (whole numbers, scale per column).
-
-    Each column gets as many steps as possible, 63 at most, such that ``run`` products in a row always fit in 16 bits
-    when the inputs are at most 63. Tries a few clipping points and keeps the least squared error.
-    """
-    k = len(w)
-    blocks = -(-k // run)
-    peak = np.abs(w).max(0) + 1e-12
-    best, scale = np.full(w.shape[1], np.inf), peak
-    for clip in (1, .95, .9, .85, .8, .75, .7, .65, .6, .55, .5):
-        u = np.clip(w / (peak * clip), -1, 1)
-        heavy = np.pad(np.abs(u), ((0, blocks * run - k), (0, 0))).reshape(blocks, run, -1).sum(1).max(0)
-        top = np.minimum(63, (32767 // 63 - run / 2) / heavy)  # rounding adds half a step each at worst
-        e = ((np.rint(u * top) / top - w / (peak * clip)) ** 2).sum(0) * (peak * clip) ** 2
-        scale = np.where(e < best, peak * clip / top, scale)
-        clips = np.where(e < best, peak * clip, clips) if best[0] < np.inf else np.full(w.shape[1], peak * clip)
-        best = np.minimum(e, best)
-    q = np.rint(np.clip(w, -clips, clips) / scale).astype("i1")
-    s = np.pad(np.abs(q.astype("i4")), ((0, blocks * run - k), (0, 0))).reshape(blocks, run, -1).sum(1).max()
-    assert s * 63 <= 32767, s
-    return q, scale.astype("f4")
-
-
-def pack(q):
-    k, n = q.shape
-    kp, panels = -(-k // STEPS) * STEPS, -(-n // NR)
-    out = np.zeros((panels, kp, NR), "i1")
-    for p in range(panels):
-        part = q[:, p * NR:(p + 1) * NR]
-        out[p, :k, :part.shape[1]] = part
-    return out
+from graph import RUN, pack, quantize
 
 
 def convert(m, run=RUN, least=4096):
@@ -66,7 +32,7 @@ def convert(m, run=RUN, least=4096):
         nonlocal macs
         macs += w.size
         if key not in packed:
-            q, s = quantize(w.astype("f8"), run)
+            q, s, _ = quantize(w.astype("f8"), run)
             base = f"ck_{len(packed)}"
             packed[key] = add(base + "_w", pack(q)), add(base + "_s", s)
         return packed[key]
