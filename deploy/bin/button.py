@@ -1,15 +1,18 @@
 #!/usr/bin/python3
 """Reset button and light. Hold 5-10 s for a factory reset like an AI Key's, 1-4 s to reboot.
-The light is blue while Protect has adopted Keystone and white while it has not; a reset flashes white.
+The light is white until Protect adopts Keystone, then pulses blue until Protect sends the first camera event, and is
+steady blue from then on. A reset flashes white.
 
 Replaces Ubiquiti's handler (infctld -n), whose reset reformats the storage Keystone lives on.
 """
-import http.client, select, struct, subprocess, sys, threading, time
+import http.client, os, select, struct, subprocess, sys, threading, time
 
 EVENT = struct.Struct("llHHi")
 EV_KEY, RESET = 1, 0x100
 LEDS = "/sys/class/leds"
 METRICS = ("127.0.0.1", 8088)
+# Left here at the first camera event. A factory reset erases it with the rest of Keystone's state.
+SEEN = "/srv/keystone/root/var/lib/keystone/first-event-seen"
 POLL = 5
 GRACE = 180  # Keystone does not answer while it restarts; keep the colour that long before going white
 light = threading.Lock()  # held during a reset, so the light only has one writer
@@ -29,49 +32,76 @@ def led(name, attr, value):
         pass
 
 
-def show(colour):
+def mode(name):
+    """What the light does now: off, on or pulse."""
+    with open("%s/%s/trigger" % (LEDS, name)) as f:
+        if "[timer]" in f.read():
+            return "pulse"
+    with open("%s/%s/brightness" % (LEDS, name)) as f:
+        return "off" if f.read().strip() == "0" else "on"
+
+
+def show(want):
+    colour, _, pulse = want.partition(" ")
     for name in sorted(("blue", "white"), key=lambda n: n == colour):  # the other one off first
-        value = "255" if name == colour else "0"
+        new = "off" if name != colour else pulse or "on"
         try:
-            with open("%s/%s/brightness" % (LEDS, name)) as f:
-                same = f.read().strip() == value
+            if mode(name) == new:
+                continue
         except OSError:
             continue
-        if not same:
-            led(name, "trigger", "none")
-            led(name, "brightness", value)
+        led(name, "trigger", "none")
+        led(name, "brightness", "0" if new == "off" else "255")
+        if new == "pulse":  # the kernel does it, so it costs no CPU time
+            led(name, "trigger", "timer")
+            led(name, "delay_on", "1200")
+            led(name, "delay_off", "800")
 
 
-def adopted():
-    """True or False, or None when Keystone does not answer."""
+def read(metrics):
+    """Whether Keystone is adopted (None when it does not say), and whether Protect sent a camera event since it started."""
+    adopted, event = None, False
+    for line in metrics.splitlines():
+        if line.startswith("keystone_adopted "):
+            adopted = float(line.split()[1]) == 1
+        elif line.startswith('keystone_controller_commands_total{command="recognizeKeyFrames"}'):
+            event = float(line.split()[1]) > 0
+    return adopted, event
+
+
+def ask():
     conn = http.client.HTTPConnection(METRICS[0], METRICS[1], timeout=3)
     try:
         conn.request("GET", "/metrics")
-        for line in conn.getresponse().read().decode("utf-8", "replace").splitlines():
-            if line.startswith("keystone_adopted "):
-                return float(line.split()[1]) == 1
+        return read(conn.getresponse().read().decode("utf-8", "replace"))
     except (OSError, ValueError, IndexError, http.client.HTTPException):
-        pass
+        return None, False
     finally:
         conn.close()
-    return None
 
 
-def colour(state, silent):
-    if state is None:
+def colour(adopted, seen, silent):
+    if adopted is None:
         return "white" if silent >= GRACE else None  # None: leave the light as it is
-    return "blue" if state else "white"
+    return "white" if not adopted else "blue" if seen else "blue pulse"
 
 
 def watch():
     answered = time.monotonic()
     while True:
         with light:
-            state = adopted()
+            adopted, event = ask()
             now = time.monotonic()
-            if state is not None:
+            if adopted is not None:
                 answered = now
-            want = colour(state, now - answered)
+            seen = os.path.exists(SEEN)
+            if adopted and event and not seen:
+                try:
+                    open(SEEN, "a").close()
+                except OSError:
+                    pass
+                seen = True
+            want = colour(adopted, seen, now - answered)
             if want:
                 show(want)
         time.sleep(POLL)
@@ -115,8 +145,11 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:
         got = [action(*a) for a in ((0.3, True), (2, True), (6, False), (6, True), (10, False))]
         assert got == [None, "reboot", None, "reset", "reset"], got
-        got = [colour(*c) for c in ((True, 0), (False, 0), (None, 60), (None, GRACE))]
-        assert got == ["blue", "white", None, "white"], got
+        got = [colour(*c) for c in ((True, True, 0), (True, False, 0), (False, True, 0), (None, True, 60), (None, True, GRACE))]
+        assert got == ["blue", "blue pulse", "white", None, "white"], got
+        got = [read(m) for m in ("", "keystone_adopted 0\n", 'keystone_adopted 1\nkeystone_controller_commands_total{command="RequestAI"} 3',
+                                 'keystone_controller_commands_total{command="recognizeKeyFrames"} 2\nkeystone_adopted 1')]
+        assert got == [(None, False), (False, False), (True, False), (True, True)], got
         print("ok")
     elif sys.argv[1:] == ["--white"]:  # when the service stops, as on uninstall
         show("white")

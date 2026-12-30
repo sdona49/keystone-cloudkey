@@ -6,8 +6,21 @@ port: `v0.1.15-cloudkey.2` would be the second release on Keystone 0.1.15.
 The installer and the weekly update always use the newest `main` and `cloudkey` branches, not a tag. The tags show what
 changed and when.
 
-## v0.1.15-cloudkey.2 (2026-12-30)
+## v0.1.15-cloudkey.3 (2026-12-30)
 Keystone's source is the `cloudkey` branch at `9ceeb34`.
+
+- An AI Summary that you ask for by hand in Protect should now arrive in time. Protect waits only 15 s, and most took
+  longer. The description model is the same. It now stays loaded, Keystone takes the nearest key frame, and it uses only
+  the names that the event already has.
+- The light pulses blue after adoption until Protect sends the first camera event. If it keeps pulsing, README.md says what
+  to do: turn Basic Understanding off and on in a web browser. Protect may send no events until then.
+- The weekly update could not start its tests the first time it had something to install. It kept the old version and did not
+  try the same changes again. That is fixed, and the fixed updater comes to an installed Cloud Key by itself.
+- The CPU goes back to full speed at 80 °C instead of 75 °C after it got too hot. In a warm place it never cooled to
+  75 °C, so it stayed slow. The limit is still 85 °C.
+
+## v0.1.15-cloudkey.2 (2026-12-30)
+Keystone's source is the `cloudkey` branch at `4c6d2d1`.
 
 - Speech-to-text uses more accurate models. `speech on` is now Parakeet 110M. The new `speech best` adds Parakeet 0.6B and
   lets it write down as much of a clip as time allows. On one-minute clips of a meeting with the microphone on the table,
@@ -25,12 +38,6 @@ Keystone's source is the `cloudkey` branch at `9ceeb34`.
 - When the Cloud Key is too busy to finish a clip in time, Protect now gets the first part instead of nothing.
 - A long clip starts sooner, so that its text arrives within the 120 seconds that Protect allows. A shorter one uses the large
   model for less of it, because it may already have waited for a description.
-- An AI Summary that you ask for by hand in Protect should now arrive in time. Protect waits only 15 s, and most took
-  longer. It now uses the nearest key frame, keeps the description model loaded and uses only the names that the event
-  already has.
-- The CPU goes back to full speed at 80 °C instead of 75 °C after it got too hot. In a warm place it never cooled to
-  75 °C, so it stayed slow. The limit is still 85 °C.
-- README.md says to turn Basic Understanding off and on in a web browser after adopting, or Protect may send no events.
 
 ## v0.1.15-cloudkey.1 (2026-12-30)
 First release. Keystone's source is the `cloudkey` branch at `5071bbf`.

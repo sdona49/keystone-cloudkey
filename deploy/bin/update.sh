@@ -19,11 +19,12 @@ up() { chroot --userspec=10002:10002 --groups=10002 $R /usr/bin/env -i PATH=$W/v
   LD_LIBRARY_PATH=$L/openblas-pthread:$L/blas:$L/lapack "$@"; }
 git_() { up git -C $S "$@"; }
 ensure_venv() { # the tests import Keystone even in child processes that clear the environment
-  local sp; sp=$(echo $R$W/venv/lib/python3*/site-packages)
-  [ -f $sp/keystone-src.pth ] && [ "$(cat $sp/keystone-src.pth)" = "$S/src
-$S/packages/keystone-perception/src" ] && return 0
-  rm -rf $R$W/venv; up python3 -m venv --without-pip --system-site-packages $W/venv &&
-    printf '%s\n%s\n' $S/src $S/packages/keystone-perception/src > $sp/keystone-src.pth
+  local sp want="$S/src
+$S/packages/keystone-perception/src"
+  [ "$(cat $R$W/venv/lib/python3*/site-packages/keystone-src.pth 2>/dev/null)" = "$want" ] && return 0
+  rm -rf $R$W/venv; up python3 -m venv --without-pip --system-site-packages $W/venv || return 1
+  sp=$(echo $R$W/venv/lib/python3*/site-packages); [ -d "$sp" ] || return 1   # only now is there a folder to find
+  echo "$want" > $sp/keystone-src.pth
 }
 metric() { curl -fsS -m 5 http://127.0.0.1:8088/metrics 2>/dev/null | awk -v k="$1" '$1==k{print int($2)}'; }
 idle() { [ "$(curl -fsS -m 5 http://127.0.0.1:8088/metrics 2>/dev/null | awk '/^keystone_jobs_(active|queued)/{s+=$2}END{print s+0}')" = 0 ]; }
@@ -115,7 +116,7 @@ put_scripts() { # rename into place, so a script that is running keeps its old c
   for f in $1/bin/*; do install -m 755 $f $B/bin/.new && mv -f $B/bin/.new $B/bin/$(basename $f); done
   for f in $1/units/*; do install -m 644 $f $B/units/$(basename $f); install -m 644 $f /etc/systemd/system/$(basename $f); done
   install -m 644 $1/known-test-failures $B/known-test-failures; systemctl daemon-reload
-  systemctl try-restart keystone-button keystone-local-ai   # Keystone's own restart does not reload these
+  systemctl try-restart keystone-button keystone-clock keystone-local-ai   # Keystone's own restart does not reload these
 }
 
 release() {
@@ -157,7 +158,7 @@ sys.exit(bad)
 E
   git_ diff --quiet cloudkey candidate -- docker/init-protect-db.sql || skip "$tag changes the database setup, which needs a person"
 
-  ensure_venv
+  ensure_venv || finish failed "could not prepare the tests; trying again next week"
   say "running the full test suite (this takes a while)"
   tests || skip "the tests for $tag did not finish"
   bad=$(comm -23 $R$W/failed $B/known-test-failures | head -5)

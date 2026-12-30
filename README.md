@@ -116,8 +116,9 @@ Behaves like a real AI Key. `controller.host: auto` learns the console from its 
 
 - **Remove in Protect** or **hold reset 5-10 s**: factory default. Erases console, faces, history and search index;
   keeps the MAC, models, software and updater. A 1-4 s press reboots.
-- **Light:** blue while adopted, white while not, flashing white during a button reset. It follows Keystone within
-  seconds, keeps its colour over a restart, and turns white if Keystone stops answering for 3 minutes.
+- **Light:** white until adopted. It then pulses blue until Protect sends the first camera event, and stays blue from then
+  on. If it still pulses after someone walked past a camera, do step 5 of [Install](#install) again. It flashes white during
+  a button reset, follows Keystone within seconds, and turns white if Keystone stops answering for 3 minutes.
 - Ubiquiti's own button handler is off (`infctld -n`), because its reset reformats the storage Keystone lives on.
 - If Protect accepts the login but drops the connection (`Control WSS closed (close_code=1006)`), it probably still lists
   this device under another MAC. Remove the old entry in Protect, then adopt again.
