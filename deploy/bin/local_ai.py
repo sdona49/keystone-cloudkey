@@ -144,7 +144,7 @@ class Speech:
     # Seconds of work per second of talking on a Cloud Key, to start with. The large model writes down as much as time allows.
     LARGE, NORMAL = 1.7, 0.5
     JOIN = 1.0  # seconds
-    HEAR = 0.4  # how sure the voice detector must be
+    HEAR = 0.25  # how sure the voice detector must be
 
     def __init__(self):
         import sherpa_onnx
