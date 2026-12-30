@@ -6,7 +6,7 @@ Z = zipfile.ZipFile("data/plates.zip"); J = json.loads(Z.read(next(n for n in Z.
 for a in J["annotations"]: x, y, w, h = a["bbox"]; T.setdefault(a["image_id"], []).append((x, y, x + w, y + h))
 ids = sorted(T)[:int(sys.argv[1])]; path = {n.rsplit("/", 1)[-1]: n for n in Z.namelist()}
 def iou(b, B): i = np.clip(np.minimum(b[2:4], B[:, 2:4]) - np.maximum(b[:2], B[:, :2]), 0, None).prod(1); return i / ((b[2:4] - b[:2]).prod() + (B[:, 2:4] - B[:, :2]).prod(1) - i + 1e-9)
-s = ort.InferenceSession(sys.argv[2]); full = s.get_inputs()[0].shape[2]
+o = ort.SessionOptions(); o.log_severity_level = 3; s = ort.InferenceSession(sys.argv[2], o); full = s.get_inputs()[0].shape[2]; full = full if isinstance(full, int) else 640
 for size in map(int, sys.argv[3:]):  # a smaller picture inside the model's own size finds what the model at that size would
     hit = tot = wrong = 0
     for i in ids:

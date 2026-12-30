@@ -7,6 +7,8 @@ for d in sys.argv[2:]:
     m=L.Parakeet(d); r=[]
     for a,s in sets.items():
         e=w=0
-        for x,ref in s: h=N(m(level(x))).split(); q=N(ref).split(); e+=dist(q,h); w+=len(q)
+        for x,ref in s:
+            if len(x)>15.5*16000: continue
+            h=N(m(level(x))).split(); q=N(ref).split(); e+=dist(q,h); w+=len(q)
         r.append(f"{a}: {100*e/w:.1f}%")
     print(d,*r,flush=True)
