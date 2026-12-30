@@ -172,6 +172,8 @@ static ONNXTensorElementDataType ORT_API_CALL out_type(const OrtCustomOp *op, si
 static OrtCustomOpInputOutputCharacteristic ORT_API_CALL in_kind(const OrtCustomOp *op, size_t i) { (void)op; return i == 3 ? INPUT_OUTPUT_OPTIONAL : INPUT_OUTPUT_REQUIRED; }
 static OrtCustomOpInputOutputCharacteristic ORT_API_CALL out_kind(const OrtCustomOp *op, size_t i) { (void)op; (void)i; return INPUT_OUTPUT_REQUIRED; }
 
+static OrtMemType ORT_API_CALL memory(const OrtCustomOp *op, size_t i) { (void)op; (void)i; return OrtMemTypeDefault; }
+
 OrtStatus *ORT_API_CALL RegisterCustomOps(OrtSessionOptions *options, const OrtApiBase *base) {
   static OrtCustomOp op;
   static OrtCustomOpDomain *domain;
@@ -179,7 +181,7 @@ OrtStatus *ORT_API_CALL RegisterCustomOps(OrtSessionOptions *options, const OrtA
   if (!ort) return 0;
   op.version = 17;
   op.CreateKernel = create, op.GetName = name, op.GetExecutionProviderType = provider, op.KernelDestroy = destroy;
-  op.GetInputType = in_type, op.GetInputTypeCount = ins, op.GetOutputType = out_type, op.GetOutputTypeCount = outs;
+  op.GetInputMemoryType = memory, op.GetInputType = in_type, op.GetInputTypeCount = ins, op.GetOutputType = out_type, op.GetOutputTypeCount = outs;
   op.GetInputCharacteristic = in_kind, op.GetOutputCharacteristic = out_kind, op.KernelComputeV2 = compute;
   if (!domain) {
     CHECK(ort->CreateCustomOpDomain("ck", &domain));
