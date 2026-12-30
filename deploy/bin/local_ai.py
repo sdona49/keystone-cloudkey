@@ -8,10 +8,12 @@ Keystone can send both jobs to any OpenAI-style server. This one runs beside it,
 Each model runs in a child process that starts on first use and ends after IDLE seconds, which returns all its memory.
 """
 import base64
+import ctypes
 import email
 import email.policy
 import io
 import json
+import mmap
 import os
 import re
 import struct
@@ -34,7 +36,7 @@ MAX_BODY = 32 << 20
 
 def spelling(text):
     """Parakeet sometimes repeats a letter ("willll", "atttribute"). No English word has the same one three times."""
-    return re.sub(r"([a-z])(?<!w)\1{2,}", r"\1\1", text.strip())
+    return re.sub(r"([a-z])(?<!w)\1{2,}", r"\1\1", re.sub(r"([xjq])\1+", r"\1", text.strip()))
 
 
 def session(path):
@@ -47,6 +49,16 @@ def session(path):
     if os.path.exists(ops):
         o.register_custom_ops_library(ops)
     return ort.InferenceSession(path, o, providers=["CPUExecutionProvider"])
+
+
+def not_in_memory(path):
+    """How many bytes of a file still have to come from the slow flash (about 23 MB/s)."""
+    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY) as m:
+        pages = (ctypes.c_ubyte * (-(-len(m) // mmap.PAGESIZE)))()
+        first = ctypes.c_char.from_buffer(m)
+        failed = ctypes.CDLL(None).mincore(ctypes.c_void_p(ctypes.addressof(first)), ctypes.c_size_t(len(m)), pages)
+        del first
+        return len(m) if failed else mmap.PAGESIZE * sum(1 for p in bytes(pages) if not p & 1)
 
 
 def mel_filters(bins, fft=512, rate=16000):
@@ -127,27 +139,25 @@ class Parakeet:
 
 class Speech:
     RATE = 16000
-    # Seconds of work per second of talking on a Cloud Key, measured: the large model writes down as much as time allows.
-    LARGE, NORMAL, LOAD = 1.6, 0.45, 4
+    # Seconds of work per second of talking on a Cloud Key, to start with. The large model writes down as much as time allows.
+    LARGE, NORMAL = 1.7, 0.5
+    JOIN = 1.0  # seconds
 
     def __init__(self):
         import sherpa_onnx
         d = f"{MODELS}/speech"
-        self.large, self.write = None, None
-        if os.path.exists(f"{d}/enc.onnx"):
-            self.write = Parakeet(d)
-        elif os.path.exists(f"{d}/model.onnx"):
-            asr = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(model=f"{d}/model.onnx", tokens=f"{d}/tokens.txt", num_threads=4)
-        else:
+        self.pace, self.models = [self.NORMAL, self.LARGE], [None, None]
+        self.folders = [d if os.path.exists(f"{d}/enc.onnx") else None, f"{d}/large" if os.path.exists(f"{d}/large/enc.onnx") else None]
+        if not self.folders[0]:
             asr = sherpa_onnx.OfflineRecognizer.from_moonshine_v2(
                 encoder=f"{d}/encoder_model.ort", decoder=f"{d}/decoder_model_merged.ort", tokens=f"{d}/tokens.txt", num_threads=4)
-        if not self.write:
+
             def write(x):
                 s = asr.create_stream()
                 s.accept_waveform(self.RATE, x)
                 asr.decode_stream(s)
                 return s.result.text
-            self.write = write
+            self.models[0] = write
         c = sherpa_onnx.VadModelConfig()
         c.silero_vad.model = f"{d}/silero_vad.onnx"
         c.silero_vad.threshold, c.silero_vad.min_silence_duration = 0.4, 0.4
@@ -156,14 +166,16 @@ class Speech:
         self.vad = sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=150)
         self.began = BEGAN  # the first clip also waits for the model to load
 
+    def work(self, which, talk):
+        """Seconds until this model has written down ``talk`` seconds, with loading."""
+        load = 0 if self.models[which] or not talk else 3 + not_in_memory(f"{self.folders[which]}/enc.bin") / 20e6
+        return load + talk * self.pace[which]
+
     def best(self, part, rest, left):
-        """The large model for this part (seconds), if the normal one can still finish the ``rest`` in the time ``left``."""
-        if not os.path.exists(f"{MODELS}/speech/large/enc.onnx"):
-            return self.write
-        if (0 if self.large else self.LOAD) + part * self.LARGE + rest * self.NORMAL > left:
-            return self.write
-        self.large = self.large or Parakeet(f"{MODELS}/speech/large")
-        return self.large
+        """1, the large model, for this part (seconds) if the normal one can still finish the ``rest`` in the time ``left``."""
+        which = int(bool(self.folders[1]) and self.work(1, part) + self.work(0, rest) < left)
+        self.models[which] = self.models[which] or Parakeet(self.folders[which])
+        return which
 
     def run(self, wav):
         import numpy as np
@@ -182,21 +194,29 @@ class Speech:
             self.vad.accept_waveform(audio[i:i + step])
         self.vad.flush()
         while not self.vad.empty():
-            parts.append((self.vad.front.start, len(self.vad.front.samples)))
+            start, size = self.vad.front.start, len(self.vad.front.samples)
             self.vad.pop()
+            if parts and start - sum(parts[-1]) < self.JOIN * self.RATE and start + size - parts[-1][0] <= 12 * self.RATE:
+                start, size = parts[-1][0], start + size - parts[-1][0]  # a short pause: whole sentences come out better
+                parts.pop()
+            parts.append((start, size))
         segments, large, total = [], 0, sum(size for _, size in parts)
         for n, (start, size) in enumerate(parts):
             left = LIMIT - 15 - (time.monotonic() - began)
             if left < 0:  # busy with something else: the first part is better than nothing
                 print(f"speech: out of time, wrote down the first {start / self.RATE:.0f} s", file=sys.stderr, flush=True)
                 break
-            write = self.best(size / self.RATE + .4, sum(s for _, s in parts[n + 1:]) / self.RATE, left)
-            large += size if write is self.large else 0
+            which = self.best(size / self.RATE + .4, sum(s / self.RATE + .4 for _, s in parts[n + 1:]), left)
+            large += size * which
             a, b = max(0, start - 3200), min(audio.size, start + size + 3200)  # 0.2 s of context on each side
-            text = spelling(write(audio[a:b]))
+            t = time.monotonic()
+            text = spelling(self.models[which](audio[a:b]))
+            if size > 3 * self.RATE:  # the pace depends on heat and on what else runs
+                self.pace[which] = (self.pace[which] + (time.monotonic() - t) * self.RATE / size) / 2
             if re.search(r"\w", text):
                 segments.append({"id": len(segments), "start": start / self.RATE, "end": min(audio.size, start + size) / self.RATE, "text": text})
-        print(f"speech: {total / self.RATE:.0f} s of talking, {large / self.RATE:.0f} s of it by the large model", file=sys.stderr, flush=True)
+        print(f"speech: {total / self.RATE:.0f} s of talking, {large / self.RATE:.0f} s of it by the large model, "
+              f"at {self.pace[1]:.2f} and {self.pace[0]:.2f} s a second", file=sys.stderr, flush=True)
         return {"text": " ".join(s["text"] for s in segments), "segments": segments, "language": "english", "duration": audio.size / self.RATE}
 
 
