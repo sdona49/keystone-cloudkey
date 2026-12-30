@@ -68,7 +68,9 @@ class OnnxFile:
     def weight(self, name, i=1):
         n = self.node.get(name) or self.node[name + "_quant"]
         if n.op_type in ("ConvInteger", "MatMulInteger") and i == 2:  # its bias comes later, in its own node
-            add = next(m for m in self.graph.node if m.op_type == "Add" and any(x.startswith(name + "_output_0_bias_reshape") for x in m.input))
+            add = next((m for m in self.graph.node if m.op_type == "Add" and any(x.startswith(name + "_output_0_bias_reshape") for x in m.input)), None)
+            if not add:
+                return None
             shaped = self.made[next(x for x in add.input if x.startswith(name + "_output_0_bias_reshape"))]
             return self.tensor(shaped.input[0])
         return self.tensor(n.input[i]) if len(n.input) > i else None
