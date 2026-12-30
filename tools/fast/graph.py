@@ -1,19 +1,23 @@
 """Build ONNX graphs for ck_ops.c whose weights can be made again from the original download.
 
-Graph.save writes NAME.onnx (no weights), NAME.bin (the weights, to compare with), NAME.json (how deploy/rebuild.py makes
-NAME.bin from the download) and NAME.aux (what it can't take from there: mostly one scale per column).
+Graph.save writes NAME.onnx (no weights), NAME.bin (the weights, to compare with) and NAME.json, which tells
+deploy/rebuild.py how to make NAME.bin from the download.
 """
 import hashlib
 import json
 import os
 import struct
+import sys
 import zipfile
 
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
-STEPS, NR, RUN = 16, 16, 32
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../deploy"))
+import rebuild  # noqa: E402
+
+RUN = 32  # products added up in 16 bits before they are widened to 32
 SWISH, QUICK_GELU, RELU, GELU = 1, 2, 3, 4
 
 
@@ -104,40 +108,21 @@ class TorchFile:
 
 
 def quantize(w, run=RUN):
-    """w [K, N] -> (whole numbers, one scale and one largest number per column).
-
-    Each column gets as many steps as possible, 63 at most, such that ``run`` products in a row always fit in 16 bits
-    when the inputs are at most 63. Tries a few clipping points and keeps the least squared error.
-    """
-    blocks = -(-len(w) // run)
-    heaviest = lambda x: np.add.reduceat(x, range(0, len(w), run)).max(0)
-    peak = np.abs(w).max(0) + 1e-12
-    best, scale, top = np.full(w.shape[1], np.inf), peak, np.ones(w.shape[1])
-    for clip in (1, .95, .9, .85, .8, .75, .7, .65, .6, .55, .5):
-        u = np.clip(w / (peak * clip), -1, 1)
-        steps = np.floor(np.minimum(63, (32767 // 63 - run / 2) / heaviest(np.abs(u))))  # rounding adds half a step each at worst
-        e = ((np.rint(u * steps) / steps - w / (peak * clip)) ** 2).sum(0) * (peak * clip) ** 2
-        better = e < best
-        scale, top, best = np.where(better, peak * clip / steps, scale), np.where(better, steps, top), np.minimum(e, best)
-    scale, top = scale.astype("<f4"), top.astype("i1")
-    q = np.clip(np.rint(w / scale.astype("f8")), -top.astype("f8"), top).astype("i1")
-    assert heaviest(np.abs(q.astype("i4"))).max() * 63 <= 32767 and blocks
-    return q, scale, top
-
-
-def pack(q):
-    """[K, N] -> [N/16, K, 16], both filled up with zeros: sixteen columns side by side."""
-    k, n = q.shape
-    out = np.zeros((-(-k // STEPS) * STEPS, -(-n // NR) * NR), "i1")
-    out[:k, :n] = q
-    return out.reshape(len(out), -1, NR).transpose(1, 0, 2)
+    """w [K, N] -> (whole numbers, one scale per column, clip). Tries a few clips and keeps the least squared error."""
+    tries = []
+    for clip in (1, .9, .8, .7, .6, .5):
+        q, s = rebuild.whole(w, run, clip)
+        tries.append(((((q * s.astype("f8") - w) / (np.abs(w).max(0) + 1e-12)) ** 2).sum(), clip, q, s))
+    _, clip, q, s = min(tries, key=lambda t: t[0])
+    assert np.add.reduceat(np.abs(q.astype("i4")), range(0, len(w), run)).max() * 63 <= 32767
+    return q, s, clip
 
 
 class Graph:
     def __init__(self, source, run=RUN):
         self.source, self.run = source, run
         self.nodes, self.inits, self.made, self.count = [], [], {}, 0
-        self.ops, self.data, self.aux, self.size, self.unsure = [], [], b"", 0, []
+        self.ops, self.data, self.size, self.unsure = [], [], 0, []
 
     def outside(self, op, a, sure=True):
         """Put ``a`` in the weight file; ``op`` tells rebuild.py how to make it."""
@@ -163,12 +148,9 @@ class Graph:
         a = np.ascontiguousarray(a)
         key = (a.dtype.str, a.shape, a.tobytes())
         if key not in self.made:
-            if a.nbytes > 512:
-                self.made[key] = self.outside(["a", len(self.aux), a.nbytes], a)
-                self.aux += a.tobytes()
-            else:
-                self.inits.append(numpy_helper.from_array(a, f"w{len(self.inits)}"))
-                self.made[key] = self.inits[-1].name
+            assert a.nbytes <= 512, "larger ones should come from the download"
+            self.inits.append(numpy_helper.from_array(a, f"w{len(self.inits)}"))
+            self.made[key] = self.inits[-1].name
         return self.made[key]
 
     def op(self, kind, *inputs, outputs=1, domain="", **attributes):
@@ -182,11 +164,9 @@ class Graph:
 
     def mul(self, x, w, b=None, act=0):
         """x times w [K, N] plus b, then an activation."""
-        q, s, top = quantize(w.a.astype("f8"), self.run)
-        scales = self.add(s)
-        at = self.aux.find(s.tobytes())
-        self.aux += top.tobytes()
-        w = self.outside(["q", *w.how(), at, len(self.aux) - len(top)], pack(q))
+        q, s, clip = quantize(w.a.astype("f8"), self.run)
+        how = [*w.how(), self.run, clip]
+        w, scales = self.outside(["q", *how], rebuild.pack(q)), self.outside(["s", *how], s)
         return self.ck("QMatMul", x, w, scales, *([self.add(b)] if b is not None else []), run=self.run, act=act)
 
     def norm(self, x, weight, bias, eps=1e-5):
@@ -209,8 +189,6 @@ class Graph:
                   "check": hashlib.sha256("".join(p for i, p in enumerate(parts) if i not in self.unsure).encode()).hexdigest()}
         with open(path + ".json", "w") as f:
             json.dump(recipe, f, separators=(",", ":"))
-        with open(path + ".aux", "wb") as f:
-            f.write(self.aux)
         with open(path + ".bin", "wb") as f:
             f.writelines(self.data)
-        print(f"{path}: {self.size >> 20} MB of weights, {len(self.nodes)} nodes, {len(self.aux) >> 10} KB kept with the recipe")
+        print(f"{path}: {self.size >> 20} MB of weights, {len(self.nodes)} nodes")

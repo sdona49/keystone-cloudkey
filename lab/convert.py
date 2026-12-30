@@ -8,7 +8,7 @@ import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
-from graph import RUN, pack, quantize
+from graph_old import RUN, pack, quantize
 
 
 def convert(m, run=RUN, least=4096):

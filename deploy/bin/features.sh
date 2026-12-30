@@ -2,7 +2,8 @@
 # Three extras that are off until you turn them on. Each one downloads what it needs, restarts Keystone, and puts the old
 # settings back if Keystone does not reconnect.
 #   features.sh                         what is on
-#   features.sh speech on|small|off     speech-to-text (English). small: less accurate, and a quarter of the memory
+#   features.sh speech on|best|small|off     speech-to-text (English). best: adds a large model for as much of a clip as
+#                                       time allows, 700 MB of memory while in use. small: the least accurate and smallest
 #   features.sh descriptions on|off     one written sentence per event
 #   features.sh cameras on|off          person, vehicle and animal detection for third-party cameras (a virtual AI Port)
 set -uo pipefail; export LC_ALL=C
@@ -30,7 +31,7 @@ fetch() { # GROUP: everything extras.txt lists for it, into $D
 }
 rebuild() { # RECIPE SOURCE OUT: runs in the Debian 13 folder as an unprivileged user that can only write to /srv/build
   local w=$R/srv/build; rm -rf $w; install -d -o 10003 -g 10003 -m 700 $w
-  cp $D/src/deploy/rebuild.py $1 $w/ && ln $2 $w/source 2>/dev/null || cp $2 $w/source || die "no space"
+  { cp $D/src/deploy/rebuild.py $1 $w/ && { ln $2 $w/source 2>/dev/null || cp $2 $w/source; }; } || die "no space"
   chmod 644 $w/*; echo "converting $(basename $3) for this CPU"
   chroot --userspec=10003:10003 --groups=10003 $R /usr/bin/env -i PATH=/usr/bin LC_ALL=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
     LD_LIBRARY_PATH=/usr/lib/arm-linux-gnueabihf/openblas-pthread:/usr/lib/arm-linux-gnueabihf/blas:/usr/lib/arm-linux-gnueabihf/lapack \
@@ -79,8 +80,8 @@ off_aiport='aiport:\n  enabled: false\n'
 case "${1:-status} ${2:-}" in
 "status "*)
   for f in "stt speech" "vision descriptions" "aiport cameras"; do set -- $f; is_on $1 && echo "$2: on" || echo "$2: off"; done; exit ;;
-"speech on"|"speech small"|"descriptions on"|"cameras on"|"speech off"|"descriptions off"|"cameras off") ;;
-*) sed -n 2,7p "$0" | cut -c3-; exit 1 ;;
+"speech on"|"speech best"|"speech small"|"descriptions on"|"cameras on"|"speech off"|"descriptions off"|"cameras off") ;;
+*) sed -n 2,8p "$0" | cut -c3-; exit 1 ;;
 esac
 [ "$(id -u)" = 0 ] || die "run this as root"
 exec 9> /run/keystone-update.lock; flock -n 9 || die "an update is running; try again later"
@@ -88,17 +89,24 @@ adopted=$(metric keystone_adopted)
 cp -p $C $C.prev
 
 case "$1 $2" in
-"speech on"|"speech small")
-  [ "$(df --output=avail -m /srv | tail -1)" -gt 700 ] || die "needs 700 MB free on /srv"
-  lists; fetch speech; fetch speech-$2; n=$A/models/speech.new
+"speech on"|"speech best"|"speech small")
+  [ "$(df --output=avail -m /srv | tail -1)" -gt $([ $2 = best ] && echo 2200 || echo 700) ] || die "needs $([ $2 = best ] && echo 2.2 GB || echo 700 MB) free on /srv"
+  lists; fetch speech; n=$A/models/speech.new; e=$D/src/install/extras
+  case $2 in small) fetch speech-small;; best) fetch speech-on; fetch speech-best;; *) fetch speech-on;; esac
   rm -rf $n; mkdir -p $A/site $n
   for w in $D/speech/*.whl; do python3 -m zipfile -e $w $A/site || die "could not unpack $w"; done
-  tar -xjf $D/speech/$2.tar.bz2 -C $D/speech || die "could not unpack the speech model"
-  if [ $2 = on ]; then
+  for t in $D/speech/*.tar.bz2; do tar -xjf $t -C $D/speech || die "could not unpack the speech model"; done
+  if [ $2 = small ]; then
+    install -m 644 $D/speech/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27/{encoder_model.ort,decoder_model_merged.ort,tokens.txt,LICENSE} $n/
+  else
     m=$D/speech/sherpa-onnx-nemo-parakeet_tdt_ctc_110m-en-36000-int8
-    rebuild $D/src/install/extras/speech/speech.json $m/model.int8.onnx $n/model.onnx; install -m 644 $m/tokens.txt $n/
-  else install -m 644 $D/speech/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27/{encoder_model.ort,decoder_model_merged.ort,tokens.txt,LICENSE} $n/; fi &&
-    install -m 644 $D/speech/silero_vad.onnx $n/ || die "the speech model is incomplete"
+    rebuild $e/speech/enc.json $m/model.int8.onnx $n/enc.bin; install -m 644 $m/tokens.txt $e/speech/enc.onnx $e/ck_ops.so $n/
+  fi || die "the speech model is incomplete"
+  if [ $2 = best ]; then
+    rebuild $e/speech-large/enc.json $D/speech/large/encoder.int8.onnx $n/large/enc.bin
+    install -m 644 $D/speech/large/{decoder.int8.onnx,joiner.int8.onnx,tokens.txt} $e/speech-large/enc.onnx $e/ck_ops.so $n/large/ || die "the large speech model is incomplete"
+  fi
+  install -m 644 $D/speech/silero_vad.onnx $n/ || die "the speech model is incomplete"
   rm -rf $A/models/speech && mv $n $A/models/speech || die "could not install the speech model"
   chmod -R u=rwX,go=rX $A
   printf 'stt:\n  enabled: true\n  backend: openai             # the small server in bin/local_ai.py, on this device\n  base_url: http://127.0.0.1:8099/v1\n  model: local\n  language: en\n  max_audio_seconds: 60\n  after_captions: true        # one at a time: together they came close to the 120 s that Protect allows\n' | section stt || die "could not change the settings"
@@ -106,8 +114,10 @@ case "$1 $2" in
 "descriptions on")
   [ "$(df --output=avail -m /srv | tail -1)" -gt 1500 ] || die "needs 1.5 GB free on /srv while it converts the model"
   lists; fetch detector; fetch descriptions
-  rebuild $D/src/install/extras/describe/git.json $D/descriptions/pytorch_model.bin $A/models/describe/git.bin
-  install -m 644 $D/src/install/extras/describe/*.onnx $D/detector/yolox_nano.onnx $D/descriptions/vocab.txt $A/models/describe/ || die "could not install the model"
+  n=$A/models/describe.new; e=$D/src/install/extras; rm -rf $n; mkdir -p $n
+  for g in look say; do rebuild $e/describe/$g.json $D/descriptions/pytorch_model.bin $n/$g.bin; done
+  install -m 644 $e/describe/{look,say}.onnx $e/ck_ops.so $D/detector/yolox_nano.onnx $D/descriptions/vocab.txt $n/ || die "could not install the model"
+  rm -rf $A/models/describe && mv $n $A/models/describe || die "could not install the model"
   chmod -R u=rwX,go=rX $A
   printf 'vision:\n  provider: openai-compatible # the small server in bin/local_ai.py, on this device\n  base_url: http://127.0.0.1:8099/v1\n  model: git-base-coco\n  max_frames: 1               # each extra frame costs 3-7 s of video decoding\n  cross_camera_context_seconds: 0\n  detector_boxes: true        # look where Protect saw someone\n' | section vision || die "could not change the settings"
   rm -rf $D; apply "Written descriptions are on. Each event now gets one sentence, about 10 seconds after its search and faces." ;;

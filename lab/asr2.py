@@ -1,4 +1,4 @@
-import sys,time; sys.path[:0]=['r/fastmath','.']
+import sys,time; sys.path[:0]=['r2/lab','.']
 import numpy as np, onnxruntime as ort
 from asr import load,N,dist,level
 from nemo import *

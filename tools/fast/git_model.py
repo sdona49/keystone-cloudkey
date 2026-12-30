@@ -47,7 +47,7 @@ def main(checkpoint, out, run=RUN):
     width, step = patch.shape[0], patch.shape[2]
     x = g.op("Conv", "image", g.add(patch), strides=[step, step], kernel_shape=[step, step])
     x = g.op("Transpose", g.op("Reshape", x, g.add(np.array([width, -1]))), perm=[1, 0])
-    x = g.op("Concat", g.add(sd[V + "embeddings.class_embedding"].reshape(1, width).astype("<f4")), x, axis=0)
+    x = g.op("Concat", g.op("Unsqueeze", g.add(t(V + "embeddings.class_embedding")), g.add(np.array([0]))), x, axis=0)
     x = g.ln(g.op("Add", x, g.add(t(V + "embeddings.position_embedding.weight"))), V + "pre_layrnorm")
     for i in range(size(V + "encoder.layers.")):
         p = V + f"encoder.layers.{i}."
