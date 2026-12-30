@@ -7,7 +7,7 @@ The installer and the weekly update always use the newest `main` and `cloudkey` 
 changed and when.
 
 ## v0.1.15-cloudkey.3 (2026-12-30)
-Keystone's source is the `cloudkey` branch at `9ceeb34`.
+Keystone's source is the `cloudkey` branch at `3d22d7d`.
 
 - An AI Summary that you ask for by hand in Protect should now arrive in time. Protect waits only 15 s, and most took
   longer. The description model is the same. It now stays loaded, Keystone takes the nearest key frame, and it uses only
