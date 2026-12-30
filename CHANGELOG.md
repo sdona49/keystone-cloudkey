@@ -22,7 +22,8 @@ Keystone's source is the `cloudkey` branch at `4c6d2d1`.
 - Clips are received in a way that should avoid a crash of the Cloud Key's old kernel, which happened once in testing.
   Its cause is likely but not proven.
 - When the Cloud Key is too busy to finish a clip in time, Protect now gets the first part instead of nothing.
-- A long clip starts sooner, so that its text arrives within the 120 seconds that Protect allows.
+- A long clip starts sooner, so that its text arrives within the 120 seconds that Protect allows. A shorter one uses the large
+  model for less of it, because it may already have waited for a description.
 
 ## v0.1.15-cloudkey.1 (2026-12-30)
 First release. Keystone's source is the `cloudkey` branch at `5071bbf`.

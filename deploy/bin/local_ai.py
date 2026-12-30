@@ -169,6 +169,12 @@ class Speech:
         self.vad = sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=150)
         self.began = BEGAN  # the first clip also waits for the model to load
 
+    @staticmethod
+    def budget(clip):
+        """Seconds for a clip of this length. Protect waits 120 s, and Keystone may already have let the clip wait for a
+        description, for up to 75 s or 100 s less its length, without saying so."""
+        return min(LIMIT - 15, max(37, clip + 12))
+
     def work(self, which, talk):
         """Seconds until this model has written down ``talk`` seconds, with loading."""
         load = 0 if self.models[which] or not talk else 3 + not_in_memory(f"{self.folders[which]}/enc.bin") / 20e6
@@ -211,8 +217,9 @@ class Speech:
         # Halfway back to the usual pace: a hot or busy spell must not rule out the large model for good.
         self.pace = [(p + usual) / 2 for p, usual in zip(self.pace, (self.NORMAL, self.LARGE))]
         segments, large, total = [], 0, sum(size for _, size in parts)
+        limit = self.budget(audio.size / self.RATE)
         for n, (start, size) in enumerate(parts):
-            left = LIMIT - 15 - (time.monotonic() - began)
+            left = limit - (time.monotonic() - began)
             if left < 0:  # busy with something else: the first part is better than nothing
                 print(f"speech: out of time, wrote down the first {start / self.RATE:.0f} s", file=sys.stderr, flush=True)
                 break
@@ -611,6 +618,7 @@ def check():
     assert polish("a black and white photo of a person ' s bike .")[0] == "A person's bike."
     assert polish(" . ") == ("", [], [])
     assert spelling(" It willll get the atttribute, www. ") == "It will get the attribute, www."
+    assert all(min(75, 100 - clip) + Speech.budget(clip) <= 112 for clip in range(1, 101))
     line = "Known people: %s. Use the name naturally as the subject"
     assert known_people(line % "Sam (identified by face recognition); Ann Lee (identified by UniFi Protect)") == ["Sam", "Ann Lee"]
     assert known_people(line % "Sam (identified on Gate 20s earlier; use ONLY if the vehicle here is visually consistent)") == []
