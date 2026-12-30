@@ -9,7 +9,8 @@ s = load("data/sdm.parquet", 600); clips, x, ref = [], [], []; g = random.Random
 for a, r in s:
     x += [np.asarray(a, "f4"), np.zeros(int(16000 * g.choice((.3, .5, .8, 1.5, 3))), "f4") + np.random.default_rng(0).normal(0, 3e-4)]; ref.append(r)
     if sum(map(len, x)) > 50 * 16000: clips.append((np.concatenate(x)[:16000 * 70], " ".join(ref))); x, ref = [], []
-clips = clips[:int(sys.argv[1])]; for j in map(float, sys.argv[3:]):
+clips = clips[:int(sys.argv[1])]
+for j in map(float, sys.argv[3:]):
     L.Speech.HEAR = j; m = L.Speech(); m.began = None; e = w = 0
     for a, r in clips:
         b = io.BytesIO(); f = wave.open(b, "wb"); f.setparams((1, 2, 16000, 0, "NONE", "")); f.writeframes((np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()); f.close()
