@@ -116,10 +116,10 @@ indexed afterwards. With
 synthetic releases: install, rollback and a killed install. The light with simulated readings, and by eye while adopted.
 The extras: downloads, conversion, and each model called through Keystone's own code on the device, with test clips and photos.
 
-Descriptions also ran on 14 real Protect events, from the event's arrival to its sentence in 15 to 90 seconds, and once in
-116 when 35 seconds of speech arrived with it. Protect allows 120. Speech now waits longer for the description, which has
-not been timed on a real event yet. Some of the sentences were wrong. Two real speech clips of about 35 seconds took 24 and
-32 seconds to write down, each with one word of the test sentence wrong.
+Descriptions also ran on 16 real Protect events, from the event's arrival to its sentence in 15 to 90 seconds, and once in
+116 when 35 seconds of speech arrived with it. Protect allows 120. Speech now waits for the description, and an event with
+60 seconds of speech then took 66. Some of the sentences were wrong. Three real speech clips of 35 to 60 seconds took 24 to
+61 seconds to write down, with some words wrong. Only the first 60 seconds of a clip are written down.
 
 Not tested: a real third-party camera, a full reinstall with the latest scripts, a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
 
