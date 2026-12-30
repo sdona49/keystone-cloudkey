@@ -8,6 +8,8 @@ descriptions and detection for third-party cameras are [optional extras](#option
 [BENCHMARKS.md](BENCHMARKS.md) has the measured speeds.
 Not made, supported or endorsed by Ubiquiti.
 
+<img src="docs/speed.png" width="640" alt="Bar chart of seconds per picture on the Cloud Key, this port against the same model on ONNX Runtime. Picture for search: 1.3 and 3.3. Find faces: 0.98 and 2.8. Find licence plates: 0.98 and 2.6. Recognise one face: 0.24 and 0.51.">
+
 **Before you install:** this switches UniFi Network off on the Cloud Key, runs as root, updates itself from this
 repository every week, and may void Ubiquiti's support for the device. It has been tested on one Cloud Key.
 [SECURITY.md](SECURITY.md) says what to think about first.
@@ -58,6 +60,8 @@ Keystone's own versions of these are too slow for this CPU, so the port brings s
 /srv/keystone/bin/features.sh speech off
 ```
 
+<img src="docs/features.png" width="840" alt="Terminal output of features.sh: speech is on, descriptions are on and cameras are off, followed by its help text, which lists the same commands as above.">
+
 - **speech:** writes down what people say in a clip, in English only. Downloads 130 MB. Also turn on speech for your
   cameras in Protect. `speech best` downloads another 660 MB, takes about 15 minutes to install and uses about 700 MB of
   memory while it writes. Expect mistakes when people are far from the camera or talk over each other.
@@ -84,6 +88,7 @@ not affected. [BENCHMARKS.md](BENCHMARKS.md#how-many-events-it-keeps-up-with) ha
 - `BENCHMARKS.md`: speed, accuracy and heat. `tools/benchmark.sh` measures your own Cloud Key.
   `tools/capacity.py` estimates how many events an hour it keeps up with.
 - `CHANGELOG.md`: what changed in each [release](https://github.com/sdona49/keystone-cloudkey/releases).
+- `docs/`: the pictures on this page.
 - `licenses/`: licence texts for the compiled files in the release `binaries-1`.
 - `cloudkey` branch: Keystone's source plus our commits. Updates replay these onto each new release.
 
