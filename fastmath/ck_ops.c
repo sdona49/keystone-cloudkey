@@ -29,8 +29,7 @@ enum { MR = 4, NR = 16, STEPS = 16 };
 #define WIDEN(a0, a1, b0, b1) "vld1.32 {d0-d3},[%[o]:128]!\n vld1.32 {d4-d7},[%[o]:128]\n sub %[o],%[o],#32\n" \
   "vaddw.s16 q0,q0," a0 "\n vaddw.s16 q1,q1," a1 "\n vaddw.s16 q2,q2," b0 "\n vaddw.s16 q3,q3," b1 "\n" \
   "vst1.32 {d0-d3},[%[o]:128]!\n vst1.32 {d4-d7},[%[o]:128]!\n"
-static void kernel(const int8_t *a, const int8_t *b, long k, long run, int32_t *out) {
-  memset(out, 0, MR * NR * 4);
+static void kernel(const int8_t *a, const int8_t *b, long k, long run, int32_t *out) {  // adds to out[4][16]
   while (k > 0) {
     int32_t *o = out;
     long blocks = (k < run ? k : run) / STEPS;
@@ -48,7 +47,6 @@ static void kernel(const int8_t *a, const int8_t *b, long k, long run, int32_t *
 #else
 static void kernel(const int8_t *restrict a, const int8_t *restrict b, long k, long run, int32_t *restrict out) {
   (void)run;
-  memset(out, 0, MR * NR * 4);
   for (long i = 0; i < k; i++)
     for (int m = 0; m < MR; m++)
       for (int n = 0; n < NR; n++) out[m * NR + n] += a[i * MR + m] * b[i * NR + n];
@@ -105,6 +103,7 @@ typedef struct {
   float *y, *scale;
   int8_t *q;
   long rows, k, kp, n, panels, run, act;
+  int failed;
 } Job;
 
 static void pack(void *v, size_t block) {  // four rows of X to whole numbers, interleaved
@@ -144,25 +143,34 @@ static void pack(void *v, size_t block) {  // four rows of X to whole numbers, i
 
 static void multiply(void *v, size_t panel) {  // sixteen columns of W
   Job *j = v;
-  int32_t o[MR * NR] __attribute__((aligned(32)));
-  const long n0 = panel * NR, width = j->n - n0 < NR ? j->n - n0 : NR;
+  enum { DEEP = 512 };  // so that this part of W, the sums and four rows of X stay in the 32 KB first-level cache
+  const long n0 = panel * NR, width = j->n - n0 < NR ? j->n - n0 : NR, blocks = (j->rows + MR - 1) / MR;
   const int8_t *w = j->w + panel * j->kp * NR;
-  for (long r = 0; r < j->rows; r += MR) {
-    kernel(j->q + r * j->kp, w, j->kp, j->run, o);
-    for (int m = 0; m < MR && r + m < j->rows; m++) {
-      float *y = j->y + (r + m) * j->n + n0, scale = j->scale[r + m];
-      long c = 0;
-#ifdef A7
-      if (width == NR)
-        for (; c < NR; c += 4) {
-          float32x4_t z = vmulq_f32(vcvtq_f32_s32(vld1q_s32(o + m * NR + c)), vmulq_n_f32(vld1q_f32(j->s + n0 + c), scale));
-          vst1q_f32(y + c, j->bias ? vaddq_f32(z, vld1q_f32(j->bias + n0 + c)) : z);
-        }
-#endif
-      for (; c < width; c++) y[c] = o[m * NR + c] * (j->s[n0 + c] * scale) + (j->bias ? j->bias[n0 + c] : 0);
-      activate(y, width, j->act);
-    }
+  int32_t few[16 * MR * NR + 16], *all = 0, *sums = few;
+  if (blocks > 16) {
+    if (!(all = malloc(blocks * MR * NR * 4 + 64))) { j->failed = 1; return; }
+    sums = all;
   }
+  sums = (int32_t *)(((uintptr_t)sums + 63) & ~(uintptr_t)63);
+  memset(sums, 0, blocks * MR * NR * 4);
+  for (long k = 0; k < j->kp; k += DEEP)
+    for (long b = 0; b < blocks; b++)
+      kernel(j->q + (b * j->kp + k) * MR, w + k * NR, j->kp - k < DEEP ? j->kp - k : DEEP, j->run, sums + b * MR * NR);
+  for (long r = 0; r < j->rows; r++) {
+    const int32_t *o = sums + r * NR;
+    float *y = j->y + r * j->n + n0, scale = j->scale[r];
+    long c = 0;
+#ifdef A7
+    if (width == NR)
+      for (; c < NR; c += 4) {
+        float32x4_t z = vmulq_f32(vcvtq_f32_s32(vld1q_s32(o + c)), vmulq_n_f32(vld1q_f32(j->s + n0 + c), scale));
+        vst1q_f32(y + c, j->bias ? vaddq_f32(z, vld1q_f32(j->bias + n0 + c)) : z);
+      }
+#endif
+    for (; c < width; c++) y[c] = o[c] * (j->s[n0 + c] * scale) + (j->bias ? j->bias[n0 + c] : 0);
+    activate(y, width, j->act);
+  }
+  free(all);
 }
 
 #define CHECK(call) do { OrtStatusPtr e_ = (call); if (e_) return e_; } while (0)
@@ -205,7 +213,7 @@ static OrtStatusPtr ORT_API_CALL compute(void *self, OrtKernelContext *c) {
   OrtStatusPtr e = ort->KernelContext_ParallelFor(c, pack, blocks, 0, &j);
   if (!e) e = ort->KernelContext_ParallelFor(c, multiply, j.panels, 0, &j);
   free(j.q);
-  return e;
+  return e ? e : j.failed ? ort->CreateStatus(ORT_FAIL, "QMatMul: out of memory") : 0;
 }
 
 // ---- ck.Attention: Q float[S, D]; K, V float[T, D]; attribute heads.
@@ -235,50 +243,49 @@ static void score(const float *x, long xs, const float *y, long ys, const float 
     __asm__ volatile(ZERO "1: vld1.32 {d28[],d29[]},[%[f]]!\n" ROW("x", "xs", "q14") DONE
         : [x] "+r"(x), [f] "+r"(f), [n] "+r"(n), [o] "+r"(out) : [xs] "r"(xs) : "cc", "memory", "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q14");
 }
+#else
+static void score(const float *x, long xs, const float *y, long ys, const float *f, const float *g, long n, float *out) {
+  memset(out, 0, 64);
+  for (long c = 0; c < n; c++) for (int j = 0; j < 16; j++) out[j] += f[c] * x[c * xs + j] + (y ? g[c] * y[c * ys + j] : 0);
+}
 #endif
 
 static void head(void *arg, size_t h) {
   Att *a = arg;
   const long T = a->t, D = a->d, dk = D / a->heads, at = h * dk, S = (T + 15) & ~15L, R = a->p ? (2 * T - 1 + 31) & ~15L : 0;
   float *room;
-  if (posix_memalign((void **)&room, 64, (dk * S + dk * R + S + 2 * dk) * 4)) { a->failed = 1; return; }
-  float *kt = room, *pt = kt + dk * S, *row = pt + dk * R, *qu = row + S, *qw = qu + dk;
+  if (posix_memalign((void **)&room, 64, (dk * S + dk * R + a->s * (S + 2 * dk)) * 4)) { a->failed = 1; return; }
+  float *kt = room, *pt = kt + dk * S, *all = pt + dk * R, *q = all + a->s * S;
   memset(room, 0, (dk * S + dk * R) * 4);
   for (long i = 0; i < T; i++) for (long c = 0; c < dk; c++) kt[c * S + i] = a->k[i * D + at + c];
   if (a->p) for (long i = 0; i < 2 * T - 1; i++) for (long c = 0; c < dk; c++) pt[c * R + i] = a->p[i * D + at + c];
   const float scale = 1 / sqrtf(dk);
-  for (long i = 0; i < a->s; i++) {
+  for (long i = 0; i < a->s; i++)
     for (long c = 0; c < dk; c++) {
-      qu[c] = (a->q[i * D + at + c] + (a->p ? a->u[at + c] : 0)) * scale;
-      qw[c] = a->p ? (a->q[i * D + at + c] + a->w[at + c]) * scale : 0;
+      q[(2 * i) * dk + c] = (a->q[i * D + at + c] + (a->p ? a->u[at + c] : 0)) * scale;
+      q[(2 * i + 1) * dk + c] = a->p ? (a->q[i * D + at + c] + a->w[at + c]) * scale : 0;
     }
-    const float *pi = pt + (T - 1 - i);
-    float top = -1e30f, sum = 0;
+  // Sixteen columns at a time for every row, so that what is read again and again stays in the first-level cache.
+  for (long j = 0; j < S; j += 16)
+    for (long i = 0; i < a->s; i++) score(kt + j, S, R ? pt + (T - 1 - i) + j : 0, R, q + 2 * i * dk, q + (2 * i + 1) * dk, dk, all + i * S + j);
+  for (long i = 0; i < a->s; i++) {
+    float *row = all + i * S, top = -1e30f, sum = 0;
+    for (long j = T; j < S; j++) row[j] = -1e30f;
 #ifdef A7
     float32x4_t mx = vdupq_n_f32(top), sm = vdupq_n_f32(0);
-    for (long j = 0; j < S; j += 16) {
-      score(kt + j, S, R ? pi + j : 0, R, qu, qw, dk, row + j);
-    }
-    for (long j = T; j < S; j++) row[j] = -1e30f;
     for (long j = 0; j < S; j += 4) mx = vmaxq_f32(mx, vld1q_f32(row + j));
     float32x2_t m2 = vpmax_f32(vget_low_f32(mx), vget_high_f32(mx));
     mx = vdupq_lane_f32(vpmax_f32(m2, m2), 0);
     for (long j = 0; j < S; j += 4) { float32x4_t e = vexp(vsubq_f32(vld1q_f32(row + j), mx)); vst1q_f32(row + j, e), sm = vaddq_f32(sm, e); }
     m2 = vadd_f32(vget_low_f32(sm), vget_high_f32(sm)), sum = vget_lane_f32(vpadd_f32(m2, m2), 0);
-    for (long c = 0; c < dk; c += 16) {
-      score(a->v + at + c, D, 0, 0, row, 0, T, a->y + i * D + at + c);
-    }
-    for (long c = 0; c < dk; c += 4) vst1q_f32(a->y + i * D + at + c, vmulq_n_f32(vld1q_f32(a->y + i * D + at + c), 1 / sum));
 #else
-    memset(row, 0, S * 4);
-    for (long c = 0; c < dk; c++) for (long j = 0; j < T; j++) row[j] += qu[c] * kt[c * S + j] + (R ? qw[c] * pi[c * R + j] : 0);
     for (long j = 0; j < T; j++) top = fmaxf(top, row[j]);
-    for (long j = 0; j < T; j++) sum += row[j] = expf(row[j] - top);
-    float *y = a->y + i * D + at;
-    memset(y, 0, dk * 4);
-    for (long j = 0; j < T; j++) for (long c = 0; c < dk; c++) y[c] += row[j] / sum * a->v[j * D + at + c];
+    for (long j = 0; j < S; j++) sum += row[j] = j < T ? expf(row[j] - top) : 0;
 #endif
+    for (long j = 0; j < T; j++) row[j] /= sum;
   }
+  for (long c = 0; c < dk; c += 16)
+    for (long i = 0; i < a->s; i++) score(a->v + at + c, D, 0, 0, all + i * S, 0, T, a->y + i * D + at + c);
   free(room);
 }
 
