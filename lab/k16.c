@@ -21,12 +21,16 @@ static void kernel(const int8_t*a,const int8_t*b,int k,int32_t*o){
 static int M=152,K=1024,N=1024,TH=4;static int8_t*A,*B;static volatile int sink;
 static void*work(void*v){int id=(int)(intptr_t)v;int32_t o[64] __attribute__((aligned(32)));
   for(int n=id;n<N/16;n+=TH)for(int m=0;m<M;m+=4){kernel(A+m*K,B+n*16*K,K,o);sink+=o[5];}return 0;}
+static int MODE;static void*longwork(void*v){int id=(int)(intptr_t)v;int32_t o[64] __attribute__((aligned(32)));intptr_t c=0;double e=now()+2;
+  int8_t*a=aligned_alloc(64,4*K),*b=aligned_alloc(64,16*K);memcpy(a,A,4*K);memcpy(b,B,16*K);
+  while(now()<e)for(int n=id;n<N/16;n+=TH){if(MODE==0){for(int i=0;i<8;i++){kernel(a,b,K,o);c++;}}else for(int m=0;m<M;m+=4){kernel(A+m*K,MODE==1?b:B+n*16*K,K,o);c++;}sink+=o[5];}return(void*)c;}
 int main(){A=aligned_alloc(64,M*K);B=aligned_alloc(64,N*K);
   for(int i=0;i<M*K;i++)A[i]=rand()%127-63;for(int i=0;i<N*K;i++)B[i]=rand()%63-31;
   int32_t o[64] __attribute__((aligned(32)));kernel(A,B,K,o);int bad=0;
   for(int m=0;m<4;m++)for(int n=0;n<16;n++){int s=0;for(int k=0;k<K;k++)s+=A[4*k+m]*B[16*k+n];bad+=s!=o[16*m+n];}
   printf("wrong: %d\n",bad);
   {double t=now(),e;int r=0;do{kernel(A,B,K,o);r++;e=now()-t;}while(e<1);printf("one core, in cache: %.2f GMAC/s\n",r*64.0*K/e/1e9);}
-  for(TH=1;TH<=4;TH++){double t=now();pthread_t p[4];for(int r=0;r<4;r++){for(intptr_t i=0;i<TH;i++)pthread_create(p+i,0,work,(void*)i);for(int i=0;i<TH;i++)pthread_join(p[i],0);}
-    printf("%d threads, %dx%dx%d: %.2f GMAC/s\n",TH,M,K,N,4.0*M*K*N/(now()-t)/1e9);}
+  for(int mode=0;mode<3;mode++)for(TH=1;TH<=4;TH++){MODE=mode;double t=now();pthread_t p[4];for(intptr_t i=0;i<TH;i++)pthread_create(p+i,0,longwork,(void*)i);double mac=0;for(int i=0;i<TH;i++){void*r;pthread_join(p[i],&r);mac+=(intptr_t)r*64.0*K;}
+    printf("%s %d threads: %.2f GMAC/s\n",mode==0?"in L1":mode==1?"inputs 152 rows from L2":"weights streamed, 152 rows",TH,mac/(now()-t)/1e9);}
+  char c[64]={0};FILE*f=fopen("/sys/devices/system/cpu/online","r");if(f){fgets(c,64,f);printf("cores online after: %s",c);}
   return 0;}
