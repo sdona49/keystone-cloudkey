@@ -25,6 +25,7 @@ MODELS = os.environ.get("LOCAL_AI_MODELS", "/opt/local-ai/models")
 PORT = int(os.environ.get("LOCAL_AI_PORT", "8099"))
 IDLE = float(os.environ.get("LOCAL_AI_IDLE", "300"))
 LIMIT = 80.0  # seconds one job may take; Keystone gives up after 90
+BEGAN = time.monotonic()
 MAX_BODY = 32 << 20
 
 # ---------------------------------------------------------------- speech
@@ -52,9 +53,11 @@ class Speech:
         c.silero_vad.min_speech_duration, c.silero_vad.max_speech_duration = 0.25, 12
         c.sample_rate = self.RATE
         self.vad = sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=150)
+        self.began = BEGAN  # the first clip also waits for the model to load
 
     def run(self, wav):
         import numpy as np
+        began, self.began = self.began or time.monotonic(), None
         with wave.open(io.BytesIO(wav)) as w:
             if w.getsampwidth() != 2 or w.getframerate() != self.RATE:
                 raise ValueError("send 16 kHz 16-bit WAV")
@@ -73,6 +76,9 @@ class Speech:
             self.vad.pop()
         segments = []
         for start, size in parts:
+            if time.monotonic() - began > LIMIT - 15:  # busy with something else: the first part is better than nothing
+                print(f"speech: out of time, wrote down the first {start / self.RATE:.0f} s", file=sys.stderr, flush=True)
+                break
             a, b = max(0, start - 3200), min(audio.size, start + size + 3200)  # 0.2 s of context on each side
             s = self.asr.create_stream()
             s.accept_waveform(self.RATE, audio[a:b])
