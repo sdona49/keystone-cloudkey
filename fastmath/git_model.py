@@ -31,7 +31,7 @@ class Graph:
         return self.made[key]
 
     def op(self, kind, *inputs, outputs=1, domain="", **attributes):
-        out = [f"v{self.count + i}" for i in range(outputs)]
+        out = [f"t{self.count + i}" for i in range(outputs)]
         self.count += outputs
         self.nodes.append(helper.make_node(kind, list(inputs), out, domain=domain, **attributes))
         return out[0] if outputs == 1 else out
