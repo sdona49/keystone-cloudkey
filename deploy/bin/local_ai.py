@@ -439,8 +439,25 @@ class Describe:
 
 # ---------------------------------------------------------------- one child process per model
 
+def receive(stream, size):
+    """``size`` bytes from a pipe or connection, into memory that is already in use.
+
+    A Cloud Key's old kernel crashed once, copying into a page that a process had asked for and not yet touched. That was
+    most likely while a new clip arrived.
+    """
+    data = bytearray(size)
+    data[::mmap.PAGESIZE] = b"\1" * len(range(0, size, mmap.PAGESIZE))
+    left = memoryview(data)
+    while left:
+        n = stream.readinto(left[:1 << 16])
+        if not n:
+            raise EOFError("the sender stopped early")
+        left = left[n:]
+    return data
+
+
 JOBS = {"speech": Speech, "describe": Describe}
-HEAD = struct.Struct("<If?")  # bytes that follow, seconds already waited, whether another job waits
+HEAD = struct.Struct("<If?3x")  # bytes that follow, seconds already waited, whether another job waits
 
 
 def child(name):
@@ -450,7 +467,7 @@ def child(name):
     model = JOBS[name]()
     while head := sys.stdin.buffer.read(HEAD.size):
         size, waited, hurry = HEAD.unpack(head)
-        body = sys.stdin.buffer.read(size)
+        body = receive(sys.stdin.buffer, size)
         HURRY[:] = [1] * hurry
         try:
             answer = {"ok": model.run(body, waited)}
@@ -525,8 +542,11 @@ def read_ahead(path):
         free = int(re.search(r"MemFree:\s+(\d+)", f.read()).group(1)) << 10
     if 1 << 20 < not_in_memory(path) < free - (50 << 20):
         with open(path, "rb") as f:
-            while f.read(1 << 20) and not Worker.busy.locked():
-                pass
+            at = 0
+            while at < os.fstat(f.fileno()).st_size and not Worker.busy.locked():
+                os.posix_fadvise(f.fileno(), at, 1 << 22, os.POSIX_FADV_WILLNEED)
+                at += 1 << 22
+                time.sleep(0.2)
 
 
 def tidy():
@@ -575,10 +595,10 @@ class Handler(BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length") or 0)
         if not name or not 0 < size <= MAX_BODY:
             return self.reply(413 if name else 404, {"error": "not found or too large"})
-        body = self.rfile.read(size)
         try:
+            body = bytes(receive(self.rfile, size))
             self.reply(200, WORKERS[name].ask(form_file(self.headers["Content-Type"], body) if name == "speech" else body))
-        except (OSError, ValueError, RuntimeError, KeyError) as e:
+        except (OSError, EOFError, ValueError, RuntimeError, KeyError) as e:
             self.reply(500, {"error": str(e)[:300]})
 
 
