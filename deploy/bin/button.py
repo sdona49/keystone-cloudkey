@@ -32,30 +32,42 @@ def led(name, attr, value):
         pass
 
 
-def mode(name):
-    """What the light does now: off, on or pulse."""
-    with open("%s/%s/trigger" % (LEDS, name)) as f:
-        if "[timer]" in f.read():
-            return "pulse"
+def lit(name):
     with open("%s/%s/brightness" % (LEDS, name)) as f:
-        return "off" if f.read().strip() == "0" else "on"
+        return f.read().strip() != "0"
 
 
-def show(want):
-    colour, _, pulse = want.partition(" ")
+def show(colour):
     for name in sorted(("blue", "white"), key=lambda n: n == colour):  # the other one off first
-        new = "off" if name != colour else pulse or "on"
         try:
-            if mode(name) == new:
+            if lit(name) == (name == colour):
                 continue
         except OSError:
             continue
         led(name, "trigger", "none")
-        led(name, "brightness", "0" if new == "off" else "255")
-        if new == "pulse":  # the kernel does it, so it costs no CPU time
-            led(name, "trigger", "timer")
-            led(name, "delay_on", "1200")
-            led(name, "delay_off", "800")
+        led(name, "brightness", "255" if name == colour else "0")
+
+
+def blink(name, dark):
+    """One dark moment. Not the kernel's timer: this driver reports the light as on all the time it runs."""
+    led(name, "brightness", "0")
+    time.sleep(dark)
+    led(name, "brightness", "255")
+
+
+def rest(pulse):
+    """Wait for the next look at Keystone."""
+    if not pulse:
+        return time.sleep(POLL)
+    for _ in range(3):
+        time.sleep(1.1)
+        with light:
+            try:
+                if lit("white"):  # a reset came in between
+                    return
+            except OSError:
+                pass
+            blink("blue", 0.7)
 
 
 def read(metrics):
@@ -88,6 +100,7 @@ def colour(adopted, seen, silent):
 
 def watch():
     answered = time.monotonic()
+    pulse = False
     while True:
         with light:
             adopted, event = ask()
@@ -103,8 +116,9 @@ def watch():
                 seen = True
             want = colour(adopted, seen, now - answered)
             if want:
-                show(want)
-        time.sleep(POLL)
+                show(want.split()[0])
+                pulse = want == "blue pulse"
+        rest(pulse)
 
 
 def run(what):
@@ -113,12 +127,12 @@ def run(what):
         subprocess.call(["systemctl", "reboot"])
         return
     with light:
-        led("blue", "brightness", "0")
-        led("white", "trigger", "timer")  # flashing white: the reset has started
+        show("white")
         open("/srv/keystone/root/var/lib/keystone/factory-reset", "a").close()
-        subprocess.call(["systemctl", "restart", "keystone"])
-        led("white", "trigger", "none")  # steady white: ready to adopt
-        led("white", "brightness", "255")
+        restart = subprocess.Popen(["systemctl", "restart", "keystone"])
+        while restart.poll() is None:  # flashing white: the reset has started. Steady white: ready to adopt
+            blink("white", 0.4)
+            time.sleep(0.4)
 
 
 def main(path):
