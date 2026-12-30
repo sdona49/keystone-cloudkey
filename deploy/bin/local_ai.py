@@ -16,6 +16,7 @@ import json
 import mmap
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -29,6 +30,7 @@ PORT = int(os.environ.get("LOCAL_AI_PORT", "8099"))
 IDLE = float(os.environ.get("LOCAL_AI_IDLE", "300"))
 LIMIT = 80.0  # seconds one job may take; Keystone gives up after 90
 BEGAN = time.monotonic()
+HURRY = []  # filled while another job waits
 MAX_BODY = 32 << 20
 
 # ---------------------------------------------------------------- speech
@@ -173,13 +175,13 @@ class Speech:
 
     def best(self, part, rest, left):
         """1, the large model, for this part (seconds) if the normal one can still finish the ``rest`` in the time ``left``."""
-        which = int(bool(self.folders[1]) and self.work(1, part) + self.work(0, rest) < left)
+        which = int(bool(self.folders[1]) and not HURRY and self.work(1, part) + self.work(0, rest) < left)
         self.models[which] = self.models[which] or Parakeet(self.folders[which])
         return which
 
-    def run(self, wav):
+    def run(self, wav, waited):
         import numpy as np
-        began, self.began = self.began or time.monotonic(), None
+        began, self.began = (self.began or time.monotonic()) - waited, None
         with wave.open(io.BytesIO(wav)) as w:
             if w.getsampwidth() != 2 or w.getframerate() != self.RATE:
                 raise ValueError("send 16 kHz 16-bit WAV")
@@ -200,6 +202,8 @@ class Speech:
                 start, size = parts[-1][0], start + size - parts[-1][0]  # a short pause: whole sentences come out better
                 parts.pop()
             parts.append((start, size))
+        longest = 15 * self.RATE  # the models take 16 s at once
+        parts = [(start + i * size // n, size // n) for start, size in parts for n in [-(-size // longest)] for i in range(n)]
         segments, large, total = [], 0, sum(size for _, size in parts)
         for n, (start, size) in enumerate(parts):
             left = LIMIT - 15 - (time.monotonic() - began)
@@ -393,7 +397,7 @@ class Describe:
                 out += w[2:] if w.startswith("##") else " " + w
         return out, float(np.mean(sure))
 
-    def run(self, body):
+    def run(self, body, waited):
         from PIL import Image
         text, pictures = "", []
         for message in json.loads(body)["messages"]:
@@ -432,16 +436,20 @@ class Describe:
 # ---------------------------------------------------------------- one child process per model
 
 JOBS = {"speech": Speech, "describe": Describe}
+HEAD = struct.Struct("<If?")  # bytes that follow, seconds already waited, whether another job waits
 
 
 def child(name):
     out, sys.stdout = os.fdopen(os.dup(1), "wb"), sys.stderr
     os.dup2(2, 1)  # a library that prints must not break the answers
+    signal.signal(signal.SIGUSR1, lambda *_: HURRY.append(1))
     model = JOBS[name]()
-    while head := sys.stdin.buffer.read(4):
-        body = sys.stdin.buffer.read(struct.unpack("<I", head)[0])
+    while head := sys.stdin.buffer.read(HEAD.size):
+        size, waited, hurry = HEAD.unpack(head)
+        body = sys.stdin.buffer.read(size)
+        HURRY[:] = [1] * hurry
         try:
-            answer = {"ok": model.run(body)}
+            answer = {"ok": model.run(body, waited)}
         except Exception as e:  # noqa: BLE001 - report it and stay ready for the next job
             answer = {"error": f"{type(e).__name__}: {e}"[:300]}
         data = json.dumps(answer).encode()
@@ -451,6 +459,7 @@ def child(name):
 
 class Worker:
     busy = threading.Lock()  # one job at a time: each already uses every core
+    count, waiting, running = threading.Lock(), 0, None
 
     def __init__(self, name):
         self.name, self.proc, self.used = name, None, 0.0
@@ -464,16 +473,24 @@ class Worker:
             self.proc = None
 
     def ask(self, body):
+        asked = time.monotonic()
+        with Worker.count:
+            Worker.waiting += 1
+            if Worker.running:
+                Worker.running.send_signal(signal.SIGUSR1)  # finish soon
         with Worker.busy:
             started = time.monotonic()
             if self.proc is None or self.proc.poll() is not None:
                 self.stop()
                 self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), self.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             proc = self.proc
-            alarm = threading.Timer(LIMIT, proc.kill)
+            alarm = threading.Timer(max(10, LIMIT - (started - asked)), proc.kill)
             alarm.start()
+            with Worker.count:
+                Worker.waiting -= 1
+                Worker.running, hurry = proc, Worker.waiting > 0
             try:
-                proc.stdin.write(struct.pack("<I", len(body)) + body)
+                proc.stdin.write(HEAD.pack(len(body), started - asked, hurry) + body)
                 proc.stdin.flush()
                 head = proc.stdout.read(4)
                 if len(head) < 4:
@@ -483,6 +500,8 @@ class Worker:
                 self.stop()
                 raise
             finally:
+                with Worker.count:
+                    Worker.running = None
                 alarm.cancel()
                 self.used = time.monotonic()
         # Times only: what was said or seen belongs in Protect, not in the system log.
@@ -578,5 +597,6 @@ if __name__ == "__main__":
     elif len(sys.argv) > 1:
         child(sys.argv[1])
     else:
+        signal.signal(signal.SIGUSR1, signal.SIG_IGN)  # a new child process inherits this until it can take it
         threading.Thread(target=tidy, daemon=True).start()
         ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

@@ -14,5 +14,5 @@ for j in map(float, sys.argv[3:]):
     L.Speech.JOIN = j; e = w = 0
     for a, r in clips:
         b = io.BytesIO(); f = wave.open(b, "wb"); f.setparams((1, 2, 16000, 0, "NONE", "")); f.writeframes((np.clip(a, -1, 1) * 32767).astype("<i2").tobytes()); f.close()
-        h = N(m.run(b.getvalue())["text"]).split(); q = N(r).split(); e += dist(q, h); w += len(q)
+        h = N(m.run(b.getvalue(), 0)["text"]).split(); q = N(r).split(); e += dist(q, h); w += len(q)
     print(f"{sys.argv[2]} join {j}: {100*e/w:.1f}% of {w} words wrong, {len(clips)} clips", flush=True)
