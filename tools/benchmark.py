@@ -9,7 +9,7 @@ from keystone.ncnn_runtime import NcnnSession, ncnn_files
 M, THREADS = Path("/var/lib/keystone/models"), 4
 MODELS = [  # what it does, model file
     ("Picture to search vector (MobileCLIP2-S0)", "mobileclip2-s0/vision_model.onnx"),
-    ("Find faces (SCRFD 500M)", "face/det_500m.onnx"),
+    ("Find faces (SCRFD 2.5G)", "face/buffalo_m/det_2.5g.onnx"),
     ("Recognise one face (ArcFace MobileFaceNet)", "face/w600k_mbf.onnx"),
     ("Find licence plates (YOLOX tiny)", "lpr/plate_yolox_tiny_640.onnx"),
     ("Read one plate (CCT XS)", "lpr/cct_xs_v2_global.onnx"),

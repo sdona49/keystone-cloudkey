@@ -31,9 +31,9 @@ embeddings:
 faces:
   enabled: true
   auto_download: false
-  detector: scrfd_500m
+  detector: scrfd_2.5g
   recognizer: w600k_mbf
-  det_size: 320
+  det_size: 640
   max_frames: 2
   threads: 4
 lpr:
