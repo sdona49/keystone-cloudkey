@@ -144,6 +144,7 @@ class Speech:
     # Seconds of work per second of talking on a Cloud Key, to start with. The large model writes down as much as time allows.
     LARGE, NORMAL = 1.7, 0.5
     JOIN = 1.0  # seconds
+    HEAR = 0.4  # how sure the voice detector must be
 
     def __init__(self):
         import sherpa_onnx
@@ -162,7 +163,7 @@ class Speech:
             self.models[0] = write
         c = sherpa_onnx.VadModelConfig()
         c.silero_vad.model = f"{d}/silero_vad.onnx"
-        c.silero_vad.threshold, c.silero_vad.min_silence_duration = 0.4, 0.4
+        c.silero_vad.threshold, c.silero_vad.min_silence_duration = self.HEAR, 0.4
         c.silero_vad.min_speech_duration, c.silero_vad.max_speech_duration = 0.25, 12
         c.sample_rate = self.RATE
         self.vad = sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=150)
