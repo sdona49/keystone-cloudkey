@@ -8,6 +8,7 @@ with Keystone 0.1.15. Yours will differ with room temperature and what the camer
 - A search takes 2 to 4 seconds, plus Protect's own lookup. The first search after a restart is slower.
 - One picture takes 1.3 seconds. Keystone's standard search model took 27.6 on this device, at its stock CPU speed.
 - The optional extras fit too: a written description takes 7 seconds, and a minute of speech 24 to 64.
+- With descriptions it keeps up with about 30 [events an hour](#how-many-events-it-keeps-up-with), over all cameras together.
 - [The largest model that fits](#the-largest-model-that-fits) lists the limit for every job. Time and heat set it, not memory.
 
 ## Whole events and searches
@@ -40,7 +41,7 @@ At 1.04 GHz with Keystone running. `tools/benchmark.sh` measures the same on you
 [ncnn](https://github.com/Tencent/ncnn) and ONNX Runtime are the two programs that can run these models. This port uses
 ncnn where it is faster.
 
-A search through 20,000 stored vectors without an index took 2.1 s. Keystone used 424 MB of memory and the database 68 to
+A search through 20,000 stored vectors without an index took 2.1 s. Keystone used 424 to 549 MB of memory and the database 68 to
 134 MB. About 1.4 GB stayed free.
 
 ## Why this search model
@@ -82,6 +83,24 @@ The faces are 1,470 of the [WIDER FACE](http://shuoyang1213.me/WIDERFACE/) valid
 **Everything at once.** A clip with 23 seconds of talking, two descriptions, and the search, face and plate models all ran at the
 same time without running out of memory. The clip took 19 s, because the speech server uses only the fast model while
 something else waits. The CPU reached 86 °C and was slowed down for a while, so heat is what more work would run into first.
+
+## How many events it keeps up with
+**These are estimates.** `tools/capacity.py` plays random events through one queue and counts what is not finished within the
+120 seconds that Protect waits. The times it uses were measured on real events, all from one camera: 9 to 11 s to describe a
+snapshot, 20 to 38 s for a clip, and 20 to 65 s for speech with `speech best`. Search, faces and plates alone take 6 to 16 s
+for a clip. It counts six in ten events as having someone talking. This is the share that would come too late:
+
+| Events an hour, all cameras together | Search, faces, plates | With descriptions | With descriptions and `speech best` |
+| --- | --- | --- | --- |
+| 10 | 0% | 0% | 0% of events, 10% of speech |
+| 20 | 0% | 0% | 0% of events, 23% of speech |
+| 30 | 0% | 0% | 1% of events, 35% of speech |
+| 60 | 0% | 5% | 7% of events, 70% of speech |
+| 120 | 0% | 34% | 36% of events, 97% of speech |
+
+Speech goes last, so it suffers first. `speech on` is quicker: about 8% late at 20 events an hour, and 18% at 30. The real
+figure for speech should be a little better, because it switches to the quicker model when something else waits. Events that
+come in bursts do worse than these. Late work is dropped, and Protect keeps its recording and its own detection.
 
 ## CPU speed and heat
 Ubiquiti runs this CPU at 747.5 MHz and the port runs it at 1.04 GHz. The firmware does not slow the CPU down when it

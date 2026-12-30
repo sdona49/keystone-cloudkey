@@ -1,3 +1,3 @@
 Apple Machine Learning Research Model is licensed under the Apple Machine Learning Research Model License Agreement.
 vision_model.ncnn.param and vision_model.json are Model Derivatives of MobileCLIP2-S0: the graph converted to ncnn with a
-192x192 input, and instructions that rebuild its weights from the original download. No weights are included.
+256x256 input, and instructions that rebuild its weights from the original download. No weights are included.

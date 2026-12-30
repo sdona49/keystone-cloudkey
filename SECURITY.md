@@ -22,5 +22,7 @@ One person maintains this, so there is no guaranteed response time.
 - Everything the installer downloads is checked against a SHA-256 list in this repository. The exceptions are the
   installer files and Keystone's source, which come from GitHub over HTTPS.
 - Keystone, its database and the code it downloads for updates run as separate unprivileged users.
+- Descriptions of what your cameras saw, and the names of recognised faces, are written to the system log in
+  `/var/log/journal`. Removing the AI Key in Protect does not clear it.
 - While it is not adopted, any console that can reach it may adopt it, with the well-known default login. Keep it on a
   network you trust, and do not expose it to the internet.

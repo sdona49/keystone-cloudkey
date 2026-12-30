@@ -18,7 +18,8 @@ Keystone's source is the `cloudkey` branch at `4c6d2d1`.
 - Search looks at sharper pictures (256x256): the right photo came first for 69% of test searches instead of 63%. Pictures
   saved earlier stay searchable. A better face finder finds 80% of the faces in a public test instead of 63%. An event takes
   a few seconds longer. New installs get both. An installed Cloud Key keeps what it has until it is installed again.
-- BENCHMARKS.md lists the largest model that fits for each job.
+- BENCHMARKS.md lists the largest model that fits for each job, and estimates how many events an hour the Cloud Key keeps up
+  with. README.md says what to clear before you pass a Cloud Key on.
 - Clips are received in a way that should avoid a crash of the Cloud Key's old kernel, which happened once in testing.
   Its cause is likely but not proven.
 - When the Cloud Key is too busy to finish a clip in time, Protect now gets the first part instead of nothing.

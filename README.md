@@ -73,11 +73,16 @@ Speech and descriptions run in `keystone-local-ai.service`. It listens on the Cl
 read Keystone's data, and sends nothing anywhere. Its models load when first needed and leave memory after 5 idle minutes.
 Each command restarts Keystone and puts the old settings back if it does not reconnect to Protect.
 
+**With several cameras,** start with descriptions on and speech off. The Cloud Key does one thing at a time and Protect waits
+120 seconds, so on a busy hour it drops what comes too late, speech first. Your recordings and Protect's own detections are
+not affected. [BENCHMARKS.md](BENCHMARKS.md#how-many-events-it-keeps-up-with) has the numbers.
+
 ## What is here
 - `install.sh`, `install/`: the installer, and the checksums of everything it downloads.
 - `deploy/`: config, systemd units and scripts installed under `/srv/keystone`.
 - `tools/`: conversion, test and benchmark scripts. [tools/BUILDING.md](tools/BUILDING.md) covers the compiled files.
 - `BENCHMARKS.md`: speed, accuracy and heat. `tools/benchmark.sh` measures your own Cloud Key.
+  `tools/capacity.py` estimates how many events an hour it keeps up with.
 - `CHANGELOG.md`: what changed in each [release](https://github.com/sdona49/keystone-cloudkey/releases).
 - `licenses/`: licence texts for the compiled files in the release `binaries-1`.
 - `cloudkey` branch: Keystone's source plus our commits. Updates replay these onto each new release.
@@ -107,6 +112,9 @@ Behaves like a real AI Key. `controller.host: auto` learns the console from its 
 - Ubiquiti's own button handler is off (`infctld -n`), because its reset reformats the storage Keystone lives on.
 - If Protect accepts the login but drops the connection (`Control WSS closed (close_code=1006)`), it probably still lists
   this device under another MAC. Remove the old entry in Protect, then adopt again.
+- **Before you pass the Cloud Key on,** remove it in Protect, then clear the system log. Keystone writes its descriptions of
+  events there, and a reset leaves the log alone:
+  `systemctl stop systemd-journald.socket systemd-journald; rm -f /var/log/journal/*/*.journal*; reboot`.
 - `tools/pair.sh` tests adopt, remove, reset and re-adopt between two mock consoles on loopback.
 - After a button reset the old console keeps polling with its old password, so `invalid credentials` warnings are normal
   until it is adopted again. Login backoff is off while unadopted, because it used to block Adopt.
@@ -123,8 +131,9 @@ Descriptions also ran on 16 real Protect events, from the event's arrival to its
 116 when 35 seconds of speech arrived with it. Protect allows 120. Speech now waits for the description, and an event with
 60 seconds of speech then took 66. Some of the sentences were wrong. Three real speech clips of 35 to 60 seconds took 24 to
 61 seconds to write down, with some words wrong. Only the first 60 seconds of a clip are written down.
-Those clips used the older speech model. The current ones have written down about ten
-real clips. Many words were wrong in the ones that were looked at, and none has been scored yet.
+Those clips used the older speech model. With `speech best`, three test sentences spoken near a camera came back with all 26
+words right, 98 seconds after Protect asked, 56 of them spent waiting for the descriptions. In about ten other clips, of
+people talking further away, many words were wrong.
 
 Not tested: a real third-party camera, a full reinstall with the latest scripts, a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
 
