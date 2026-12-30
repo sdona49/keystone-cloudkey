@@ -2,6 +2,7 @@
 *.bin
 *.npz
 *.so
+!install/extras/ck_ops.so
 *.tgz
 *.key
 *.pem
