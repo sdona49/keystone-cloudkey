@@ -519,24 +519,25 @@ WORKERS = {name: Worker(name) for name in JOBS}
 
 
 def read_ahead(path):
-    """Keep the large model's file in spare memory, where the system can take it back at any time: from the slow flash it
-    loads in half a minute, and a clip has little more than one."""
-    with open(path, "rb") as f:
-        while f.read(1 << 20) and not Worker.busy.locked():
-            pass
+    """Keep the large model's file in memory that nothing else uses. The system can take it back at any time. From the slow
+    flash the model loads in half a minute, and a clip has little more than one."""
+    with open("/proc/meminfo", encoding="ascii") as f:
+        free = int(re.search(r"MemFree:\s+(\d+)", f.read()).group(1)) << 10
+    if 1 << 20 < not_in_memory(path) < free - (50 << 20):
+        with open(path, "rb") as f:
+            while f.read(1 << 20) and not Worker.busy.locked():
+                pass
 
 
 def tidy():
-    large, read_for = f"{MODELS}/speech/large/enc.bin", -1
+    large = f"{MODELS}/speech/large/enc.bin"
     while True:
         time.sleep(min(30, IDLE))
         with Worker.busy:
             for w in WORKERS.values():
                 if w.proc and time.monotonic() - w.used > IDLE:
                     w.stop()
-        last = max(w.used for w in WORKERS.values())
-        if last != read_for and os.path.exists(large):  # once after each busy spell, so it never competes for memory
-            read_for = last
+        if os.path.exists(large):
             read_ahead(large)
 
 
