@@ -3,8 +3,8 @@
 //   Y[..., N] = X[..., K] * W[K, N] + B[N]
 //
 // The A7 multiplies eight pairs of 8-bit numbers in two cycles, but adding neighbours into 32 bits takes it four. So each
-// row of X becomes whole numbers of at most 63 and W of at most 31: sixteen such products fit in 16 bits, and the sums are
-// widened once per 16 steps instead of once per two. On the A7 this does 7 to 8 billion products a second on four cores.
+// row of X becomes whole numbers of at most 63, and W smaller ones, so that the sum of "run" products always fits in 16
+// bits and is widened only that often. convert.py works out the longest safe run from the weights themselves.
 //
 // Inputs: X float; W int8 [ceil(N/16), K rounded up to 16, 16], 32-byte aligned or not; S float[N], the scale of each
 // column of W; B float[N], optional.
@@ -27,21 +27,25 @@ enum { MR = 4, NR = 16, STEPS = 16 };
 #define WIDEN(a0, a1, b0, b1) "vld1.32 {d0-d3},[%[o]:128]!\n vld1.32 {d4-d7},[%[o]:128]\n sub %[o],%[o],#32\n" \
   "vaddw.s16 q0,q0," a0 "\n vaddw.s16 q1,q1," a1 "\n vaddw.s16 q2,q2," b0 "\n vaddw.s16 q3,q3," b1 "\n" \
   "vst1.32 {d0-d3},[%[o]:128]!\n vst1.32 {d4-d7},[%[o]:128]!\n"
-static void kernel(const int8_t *a, const int8_t *b, long k, int32_t *out) {
+static void kernel(const int8_t *a, const int8_t *b, long k, long run, int32_t *out) {
   memset(out, 0, MR * NR * 4);
-  for (; k > 0; k -= STEPS) {
+  while (k > 0) {
     int32_t *o = out;
+    long blocks = (k < run ? k : run) / STEPS;
+    k -= blocks * STEPS;
     __asm__ volatile(
-        "pld [%[a],#128]\n vmov.i16 q8,#0\n vmov.i16 q9,#0\n vmov.i16 q10,#0\n vmov.i16 q11,#0\n vmov.i16 q12,#0\n vmov.i16 q13,#0\n"
-        "vmov.i16 q14,#0\n vmov.i16 q15,#0\n"
+        "vmov.i16 q8,#0\n vmov.i16 q9,#0\n vmov.i16 q10,#0\n vmov.i16 q11,#0\n vmov.i16 q12,#0\n vmov.i16 q13,#0\n vmov.i16 q14,#0\n vmov.i16 q15,#0\n"
+        "1: pld [%[a],#128]\n"
         "pld [%[b],#256]\n" STEP STEP STEP STEP "pld [%[b],#256]\n" STEP STEP STEP STEP
         "pld [%[b],#256]\n" STEP STEP STEP STEP "pld [%[b],#256]\n" STEP STEP STEP STEP
+        "subs %[n],%[n],#1\n bne 1b\n"
         WIDEN("d16", "d17", "d18", "d19") WIDEN("d20", "d21", "d22", "d23") WIDEN("d24", "d25", "d26", "d27") WIDEN("d28", "d29", "d30", "d31")
-        : [a] "+r"(a), [b] "+r"(b), [o] "+r"(o)::"memory", "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15");
+        : [a] "+r"(a), [b] "+r"(b), [o] "+r"(o), [n] "+r"(blocks)::"cc", "memory", "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q12", "q13", "q14", "q15");
   }
 }
 #else
-static void kernel(const int8_t *restrict a, const int8_t *restrict b, long k, int32_t *restrict out) {
+static void kernel(const int8_t *restrict a, const int8_t *restrict b, long k, long run, int32_t *restrict out) {
+  (void)run;
   memset(out, 0, MR * NR * 4);
   for (long i = 0; i < k; i++)
     for (int m = 0; m < MR; m++)
@@ -54,7 +58,7 @@ typedef struct {
   const int8_t *w;
   float *y, *scale;
   int8_t *q;
-  long rows, k, kp, n, panels;
+  long rows, k, kp, n, panels, run;
 } Job;
 
 static void pack(void *v, size_t block) {  // four rows of X to whole numbers, interleaved
@@ -98,7 +102,7 @@ static void multiply(void *v, size_t panel) {  // sixteen columns of W
   const long n0 = panel * NR, width = j->n - n0 < NR ? j->n - n0 : NR;
   const int8_t *w = j->w + panel * j->kp * NR;
   for (long r = 0; r < j->rows; r += MR) {
-    kernel(j->q + r * j->kp, w, j->kp, o);
+    kernel(j->q + r * j->kp, w, j->kp, j->run, o);
     for (int m = 0; m < MR && r + m < j->rows; m++) {
       float *y = j->y + (r + m) * j->n + n0, scale = j->scale[r + m];
       long c = 0;
@@ -131,8 +135,7 @@ static OrtStatusPtr input(OrtKernelContext *c, size_t i, const void **data, int6
 }
 
 static OrtStatusPtr ORT_API_CALL compute(void *self, OrtKernelContext *c) {
-  (void)self;
-  Job j = {0};
+  Job j = {.run = (long)(intptr_t)self};
   int64_t xd[8], wd[8], sd[8], bd[8];
   size_t xr = 0, wr = 0, sr = 0, br = 0, inputs;
   CHECK(ort->KernelContext_GetInputCount(c, &inputs));
@@ -160,7 +163,15 @@ static OrtStatusPtr ORT_API_CALL compute(void *self, OrtKernelContext *c) {
 
 static const char *ORT_API_CALL name(const OrtCustomOp *op) { (void)op; return "QMatMul"; }
 static const char *ORT_API_CALL provider(const OrtCustomOp *op) { (void)op; return "CPUExecutionProvider"; }
-static void *ORT_API_CALL create(const OrtCustomOp *op, const OrtApi *api, const OrtKernelInfo *info) { (void)op; (void)info; ort = api; return (void *)1; }
+static OrtStatusPtr ORT_API_CALL create(const OrtCustomOp *op, const OrtApi *api, const OrtKernelInfo *info, void **kernel) {
+  (void)op;
+  int64_t run = STEPS;
+  ort = api;
+  CHECK(ort->KernelInfoGetAttribute_int64(info, "run", &run));
+  if (run < STEPS || run % STEPS) return ort->CreateStatus(ORT_INVALID_ARGUMENT, "QMatMul: run must be a multiple of 16");
+  *kernel = (void *)(intptr_t)run;
+  return 0;
+}
 static void ORT_API_CALL destroy(void *k) { (void)k; }
 static size_t ORT_API_CALL ins(const OrtCustomOp *op) { (void)op; return 4; }
 static size_t ORT_API_CALL outs(const OrtCustomOp *op) { (void)op; return 1; }
@@ -180,7 +191,7 @@ OrtStatus *ORT_API_CALL RegisterCustomOps(OrtSessionOptions *options, const OrtA
   ort = base->GetApi(17);
   if (!ort) return 0;
   op.version = 17;
-  op.CreateKernel = create, op.GetName = name, op.GetExecutionProviderType = provider, op.KernelDestroy = destroy;
+  op.CreateKernelV2 = create, op.GetName = name, op.GetExecutionProviderType = provider, op.KernelDestroy = destroy;
   op.GetInputMemoryType = memory, op.GetInputType = in_type, op.GetInputTypeCount = ins, op.GetOutputType = out_type, op.GetOutputTypeCount = outs;
   op.GetInputCharacteristic = in_kind, op.GetOutputCharacteristic = out_kind, op.KernelComputeV2 = compute;
   if (!domain) {

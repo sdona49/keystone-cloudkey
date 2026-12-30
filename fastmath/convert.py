@@ -1,6 +1,6 @@
 """Rewrite an ONNX model so that its large constant matrix products use ck.QMatMul: convert.py IN.onnx OUT.onnx [bits]
 
-Weights become whole numbers of at most 31, with one scale per column. Pointwise convolutions become matrix products too.
+Weights become whole numbers of at most 63, with one scale per column. Pointwise convolutions become matrix products too.
 """
 import sys
 
@@ -11,7 +11,7 @@ from onnx import TensorProto, helper, numpy_helper
 STEPS, NR = 16, 16
 
 
-def quantize(w, top=31):
+def quantize(w, top=63):
     """w [K, N] -> (whole numbers, scale per column). Tries a few clipping points and keeps the least squared error."""
     peak = np.abs(w).max(0) + 1e-12
     best, scale = np.full(w.shape[1], np.inf), peak / top
@@ -33,7 +33,20 @@ def pack(q):
     return out
 
 
-def convert(m, top=31, least=4096):
+def safe_run(q):
+    """The most steps whose sum fits in 16 bits whatever the input is: inputs are at most 63."""
+    a = np.abs(pack(q).astype("i4")).transpose(1, 0, 2).reshape(-1, STEPS, -(-q.shape[1] // NR) * NR).sum(1)
+    run = 1
+    while run * 2 <= len(a) and run < 8:
+        n = -(-len(a) // (run * 2)) * run * 2
+        if np.pad(a, ((0, n - len(a)), (0, 0))).reshape(-1, run * 2, a.shape[1]).sum(1).max() * 63 > 32767:
+            break
+        run *= 2
+    assert a.max() * 63 <= 32767
+    return run * STEPS
+
+
+def convert(m, top=63, least=4096):
     g = m.graph
     const = {t.name: t for t in g.initializer}
     for n in g.node:
@@ -44,7 +57,7 @@ def convert(m, top=31, least=4096):
         for x in n.input:
             users.setdefault(x, []).append(n)
     ends = {o.name for o in g.output}
-    made, new, skip, macs, packed = [], [], set(), 0, {}
+    made, new, skip, macs, packed, runs = [], [], set(), 0, {}, {}
 
     def add(name, a):
         made.append(numpy_helper.from_array(a, name))
@@ -56,14 +69,15 @@ def convert(m, top=31, least=4096):
         if key not in packed:
             q, s = quantize(w.astype("f8"), top)
             base = f"ck_{len(packed)}"
-            packed[key] = add(base + "_w", pack(q)), add(base + "_s", s)
+            packed[key] = add(base + "_w", pack(q)), add(base + "_s", s), safe_run(q)
+            runs[packed[key][2]] = runs.get(packed[key][2], 0) + 1
         return packed[key]
 
     for n in g.node:
         if id(n) in skip:
             continue
         if n.op_type == "MatMul" and n.input[1] in const and len(const[n.input[1]].dims) == 2 and np.prod(const[n.input[1]].dims) >= least:
-            wn, sn = weights(n.input[1], numpy_helper.to_array(const[n.input[1]]))
+            wn, sn, run = weights(n.input[1], numpy_helper.to_array(const[n.input[1]]))
             inputs, out = [n.input[0], wn, sn], n.output[0]
             after = users.get(out, [])
             if len(after) == 1 and after[0].op_type == "Add" and out not in ends:
@@ -72,25 +86,25 @@ def convert(m, top=31, least=4096):
                     inputs.append(add(out + "_bias", numpy_helper.to_array(const[other[0]]).astype("f4")))
                     out = after[0].output[0]
                     skip.add(id(after[0]))
-            new.append(helper.make_node("QMatMul", inputs, [out], domain="ck"))
+            new.append(helper.make_node("QMatMul", inputs, [out], domain="ck", run=run))
             continue
         if n.op_type == "Gemm" and n.input[1] in const and np.prod(const[n.input[1]].dims) >= least:
             a = {x.name: helper.get_attribute_value(x) for x in n.attribute}
             if not a.get("transA") and a.get("alpha", 1) == 1 and a.get("beta", 1) == 1:
                 w = numpy_helper.to_array(const[n.input[1]])
-                wn, sn = weights(n.input[1], w.T if a.get("transB") else w)
+                wn, sn, run = weights(n.input[1], w.T if a.get("transB") else w)
                 b = [add(n.output[0] + "_bias", numpy_helper.to_array(const[n.input[2]]).astype("f4").reshape(-1))] if len(n.input) > 2 else []
-                new.append(helper.make_node("QMatMul", [n.input[0], wn, sn, *b], n.output, domain="ck"))
+                new.append(helper.make_node("QMatMul", [n.input[0], wn, sn, *b], n.output, domain="ck", run=run))
                 continue
         if n.op_type == "Conv" and n.input[1] in const and len(const[n.input[1]].dims) == 3 and const[n.input[1]].dims[2] == 1 \
                 and const[n.input[1]].dims[0] * const[n.input[1]].dims[1] >= least:
             a = {x.name: helper.get_attribute_value(x) for x in n.attribute}
             if a.get("group", 1) == 1 and not any(a.get("pads", [])) and a.get("strides", [1]) == [1]:
-                wn, sn = weights(n.input[1], numpy_helper.to_array(const[n.input[1]])[:, :, 0].T)
+                wn, sn, run = weights(n.input[1], numpy_helper.to_array(const[n.input[1]])[:, :, 0].T)
                 b = [add(n.output[0] + "_bias", numpy_helper.to_array(const[n.input[2]]).astype("f4"))] if len(n.input) > 2 else []
                 o = n.output[0]
                 new += [helper.make_node("Transpose", [n.input[0]], [o + "_a"], perm=[0, 2, 1]),
-                        helper.make_node("QMatMul", [o + "_a", wn, sn, *b], [o + "_b"], domain="ck"),
+                        helper.make_node("QMatMul", [o + "_a", wn, sn, *b], [o + "_b"], domain="ck", run=run),
                         helper.make_node("Transpose", [o + "_b"], [o], perm=[0, 2, 1])]
                 continue
         new.append(n)
@@ -105,12 +119,12 @@ def convert(m, top=31, least=4096):
     del g.node[:]
     g.node.extend(live)
     m.opset_import.append(helper.make_opsetid("ck", 1))
-    print(f"{len(packed)} matrices, {macs / 1e6:.1f} million weights")
+    print(f"{len(packed)} matrices, {macs / 1e6:.1f} million weights, products added per 16 bits: {runs}")
     return m
 
 
 if __name__ == "__main__":
-    top = int(sys.argv[3]) if len(sys.argv) > 3 else 31
+    top = int(sys.argv[3]) if len(sys.argv) > 3 else 63
     m = convert(onnx.load(sys.argv[1]), top)
     name = sys.argv[2].rsplit("/", 1)[-1] + ".data"
     import os
