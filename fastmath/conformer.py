@@ -16,6 +16,7 @@ from onnx import TensorProto, helper, numpy_helper
 from convert import RUN, pack, quantize
 
 SWISH, RELU = 1, 3
+LONGEST = 201  # steps of 80 ms: clips of up to 16 seconds
 
 
 class Build:
@@ -78,12 +79,14 @@ def build(source, run=RUN):
     scaled = [n for n in b.names if n.startswith("/pos_enc/Mul")]
     if scaled:  # the graph multiplies by the square root of the width
         x = b.op("Mul", x, add(np.array(width ** .5, "f4")))
-    longest = 1024  # steps of 80 ms; positions run from longest-1 down to -(longest-1)
-    at = np.arange(longest - 1, -longest, -1)[:, None] * np.exp(np.arange(0, width, 2) * -(np.log(10000) / width))
-    table = np.empty((2 * longest - 1, width), "f4")
+    # Positions run from longest-1 steps of 80 ms down to -(longest-1). Each layer multiplies them by its own matrix, which
+    # is nearly a tenth of the work, so those products are stored and a clip takes the middle of the table it needs.
+    at = np.arange(LONGEST - 1, -LONGEST, -1)[:, None] * np.exp(np.arange(0, width, 2) * -(np.log(10000) / width))
+    table = np.empty((2 * LONGEST - 1, width), "f4")
     table[:, ::2], table[:, 1::2] = np.sin(at), np.cos(at)
     t = b.op("Shape", x, start=0, end=1)
-    pos = b.op("Slice", add(table), b.op("Sub", add(np.array([longest])), t), b.op("Sub", b.op("Add", add(np.array([longest])), t), add(np.array([1]))), add(np.array([0])))
+    begin, end = b.op("Sub", add(np.array([LONGEST])), t), b.op("Add", add(np.array([LONGEST - 1])), t)
+    zero = add(np.array([0]))
     half = add(np.array(.5, "f4"))
     layers = 1 + max(int(m.group(1)) for m in (re.match(r"/layers\.(\d+)/", n) for n in b.names) if m)
 
@@ -97,7 +100,7 @@ def build(source, run=RUN):
         a = n + "self_attn/"
         y = b.norm(x, n + "norm_self_att/LayerNormalization")
         u, w = (next(numpy_helper.to_array(b.const[k]) for k in b.const if k.endswith(f"layers.{i}.self_attn.pos_bias_{z}")).astype("f4") for z in "uv")
-        y = b.op("RelAttention", *(b.linear(y, a + f"linear_{z}/MatMul") for z in "qkv"), b.linear(pos, a + "linear_pos/MatMul"), add(u), add(w), domain="ck")
+        y = b.op("RelAttention", *(b.linear(y, a + f"linear_{z}/MatMul") for z in "qkv"), b.op("Cast", b.op("Slice", add((table @ b.weight(a + "linear_pos/MatMul")).astype("<f2")), begin, end, zero), to=TensorProto.FLOAT), add(u), add(w), domain="ck")
         x = b.op("Add", x, b.linear(y, a + "linear_out/MatMul"))
         c = n + "conv/"
         y = b.pointwise(b.norm(x, n + "norm_conv/LayerNormalization"), c + "pointwise_conv1/Conv")
@@ -107,7 +110,7 @@ def build(source, run=RUN):
         x = b.norm(feed(x, n + "feed_forward2"), n + "norm_out/LayerNormalization")
     if "/decoder_layers/decoder_layers.0/Conv" in b.by_name:
         x = b.pointwise(x, "/decoder_layers/decoder_layers.0/Conv")
-    mels = w.shape[0] if False else source.graph.input[0].type.tensor_type.shape.dim[1].dim_value or 80
+    mels = source.graph.input[0].type.tensor_type.shape.dim[1].dim_value
     b.nodes[-1].output[0] = "h"
     g = helper.make_graph(b.nodes, "fastconformer", [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, mels, None])],
                           [helper.make_tensor_value_info("h", TensorProto.FLOAT, None)], b.inits)
