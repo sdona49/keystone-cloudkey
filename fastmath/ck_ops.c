@@ -208,29 +208,30 @@ static OrtStatusPtr ORT_API_CALL compute(void *self, OrtKernelContext *c) {
   return e;
 }
 
-// ---- ck.RelAttention: self-attention with relative positions, as in Transformer-XL and NeMo's Conformer.
-// Q, K, V float[T, D]; P float[2T-1, D], positions T-1 down to -(T-1); U, W float[H, D/H], added to Q for content and position
+// ---- ck.Attention: Q float[S, D]; K, V float[T, D]; attribute heads.
+// ---- ck.RelAttention: the same with relative positions, as in Transformer-XL and NeMo's Conformer. S = T, and also
+// P float[2T-1, D], positions T-1 down to -(T-1); U, W float[H, D/H], added to Q for content and position
 typedef struct {
   const float *q, *k, *v, *p, *u, *w;
   float *y;
-  long t, d, heads;
+  long s, t, d, heads;
   int failed;
 } Att;
 
 static void head(void *arg, size_t h) {
   Att *a = arg;
-  const long T = a->t, D = a->d, dk = D / a->heads, at = h * dk, S = (T + 15) & ~15L, R = (2 * T - 1 + 31) & ~15L;
+  const long T = a->t, D = a->d, dk = D / a->heads, at = h * dk, S = (T + 15) & ~15L, R = a->p ? (2 * T - 1 + 31) & ~15L : 0;
   float *room;
   if (posix_memalign((void **)&room, 64, (dk * S + dk * R + S + 2 * dk) * 4)) { a->failed = 1; return; }
   float *kt = room, *pt = kt + dk * S, *row = pt + dk * R, *qu = row + S, *qw = qu + dk;
   memset(room, 0, (dk * S + dk * R) * 4);
   for (long i = 0; i < T; i++) for (long c = 0; c < dk; c++) kt[c * S + i] = a->k[i * D + at + c];
-  for (long i = 0; i < 2 * T - 1; i++) for (long c = 0; c < dk; c++) pt[c * R + i] = a->p[i * D + at + c];
+  if (a->p) for (long i = 0; i < 2 * T - 1; i++) for (long c = 0; c < dk; c++) pt[c * R + i] = a->p[i * D + at + c];
   const float scale = 1 / sqrtf(dk);
-  for (long i = 0; i < T; i++) {
+  for (long i = 0; i < a->s; i++) {
     for (long c = 0; c < dk; c++) {
-      qu[c] = (a->q[i * D + at + c] + a->u[at + c]) * scale;
-      qw[c] = (a->q[i * D + at + c] + a->w[at + c]) * scale;
+      qu[c] = (a->q[i * D + at + c] + (a->p ? a->u[at + c] : 0)) * scale;
+      qw[c] = a->p ? (a->q[i * D + at + c] + a->w[at + c]) * scale : 0;
     }
     const float *pi = pt + (T - 1 - i);
     float top = -1e30f, sum = 0;
@@ -243,6 +244,7 @@ static void head(void *arg, size_t h) {
         float32x2_t f = {qu[c], qw[c]};
         s0 = vmlaq_lane_f32(s0, vld1q_f32(kj), f, 0), s1 = vmlaq_lane_f32(s1, vld1q_f32(kj + 4), f, 0);
         s2 = vmlaq_lane_f32(s2, vld1q_f32(kj + 8), f, 0), s3 = vmlaq_lane_f32(s3, vld1q_f32(kj + 12), f, 0);
+        if (!R) continue;
         s0 = vmlaq_lane_f32(s0, vld1q_f32(pj), f, 1), s1 = vmlaq_lane_f32(s1, vld1q_f32(pj + 4), f, 1);
         s2 = vmlaq_lane_f32(s2, vld1q_f32(pj + 8), f, 1), s3 = vmlaq_lane_f32(s3, vld1q_f32(pj + 12), f, 1);
       }
@@ -268,7 +270,7 @@ static void head(void *arg, size_t h) {
     }
 #else
     memset(row, 0, S * 4);
-    for (long c = 0; c < dk; c++) for (long j = 0; j < T; j++) row[j] += qu[c] * kt[c * S + j] + qw[c] * pi[c * R + j];
+    for (long c = 0; c < dk; c++) for (long j = 0; j < T; j++) row[j] += qu[c] * kt[c * S + j] + (R ? qw[c] * pi[c * R + j] : 0);
     for (long j = 0; j < T; j++) top = fmaxf(top, row[j]);
     for (long j = 0; j < T; j++) sum += row[j] = expf(row[j] - top);
     float *y = a->y + i * D + at;
@@ -280,20 +282,21 @@ static void head(void *arg, size_t h) {
 }
 
 static OrtStatusPtr ORT_API_CALL attend(void *self, OrtKernelContext *c) {
-  (void)self;
-  Att a = {0};
-  int64_t d[6][8];
-  size_t r[6];
+  Att a = {.heads = (long)(intptr_t)self};
+  int64_t d[6][8] = {{0}};
+  size_t r[6], inputs;
   const float **in[6] = {&a.q, &a.k, &a.v, &a.p, &a.u, &a.w};
-  for (int i = 0; i < 6; i++) CHECK(input(c, i, (const void **)in[i], d[i], &r[i]));
-  a.t = d[0][0], a.d = d[0][1], a.heads = d[4][0];
-  if (r[0] != 2 || r[3] != 2 || d[3][0] != 2 * a.t - 1 || d[3][1] != a.d || a.d % a.heads || a.d / a.heads % 16 || d[4][1] * a.heads != a.d)
-    return ort->CreateStatus(ORT_INVALID_ARGUMENT, "RelAttention: the shapes do not fit");
+  CHECK(ort->KernelContext_GetInputCount(c, &inputs));
+  for (size_t i = 0; i < inputs; i++) CHECK(input(c, i, (const void **)in[i], d[i], &r[i]));
+  if (inputs > 3) a.heads = d[4][0];
+  a.s = d[0][0], a.t = d[1][0], a.d = d[0][1];
+  if (r[0] != 2 || r[1] != 2 || a.d % a.heads || a.d / a.heads % 16 || (inputs > 3 && (a.s != a.t || d[3][0] != 2 * a.t - 1 || d[3][1] != a.d || d[4][1] * a.heads != a.d)))
+    return ort->CreateStatus(ORT_INVALID_ARGUMENT, "Attention: the shapes do not fit");
   OrtValue *out;
   CHECK(ort->KernelContext_GetOutput(c, 0, d[0], 2, &out));
   CHECK(ort->GetTensorMutableData(out, (void **)&a.y));
   CHECK(ort->KernelContext_ParallelFor(c, head, a.heads, 0, &a));
-  return a.failed ? ort->CreateStatus(ORT_FAIL, "RelAttention: out of memory") : 0;
+  return a.failed ? ort->CreateStatus(ORT_FAIL, "Attention: out of memory") : 0;
 }
 
 // ---- ck.ConvMiddle: the middle of a Conformer convolution block: gate, convolve each channel over time, swish.
@@ -362,7 +365,12 @@ static OrtStatusPtr ORT_API_CALL create_matmul(const OrtCustomOp *op, const OrtA
   return 0;
 }
 static OrtStatusPtr ORT_API_CALL create(const OrtCustomOp *op, const OrtApi *api, const OrtKernelInfo *info, void **kernel) {
-  (void)op, (void)info, ort = api, *kernel = (void *)1;
+  (void)op;
+  int64_t heads = 1;
+  ort = api;
+  OrtStatusPtr missing = ort->KernelInfoGetAttribute_int64(info, "heads", &heads);
+  if (missing) ort->ReleaseStatus(missing);
+  *kernel = (void *)(intptr_t)(heads > 0 ? heads : 1);
   return 0;
 }
 static void ORT_API_CALL destroy(void *k) { (void)k; }
@@ -379,15 +387,15 @@ static OrtCustomOpInputOutputCharacteristic ORT_API_CALL out_kind(const OrtCusto
 static OrtMemType ORT_API_CALL memory(const OrtCustomOp *op, size_t i) { (void)op; (void)i; return OrtMemTypeDefault; }
 
 OrtStatus *ORT_API_CALL RegisterCustomOps(OrtSessionOptions *options, const OrtApiBase *base) {
-  static Op ops[3] = {{.name = "QMatMul", .inputs = 4}, {.name = "RelAttention", .inputs = 6}, {.name = "ConvMiddle", .inputs = 3}};
+  static Op ops[4] = {{.name = "QMatMul", .inputs = 4}, {.name = "RelAttention", .inputs = 6}, {.name = "ConvMiddle", .inputs = 3}, {.name = "Attention", .inputs = 3}};
   static OrtCustomOpDomain *domain;
   ort = base->GetApi(17);
   if (!ort) return 0;
   if (!domain) {
     OrtCustomOpDomain *d;
     CHECK(ort->CreateCustomOpDomain("ck", &d));
-    ops[0].op.KernelComputeV2 = compute, ops[1].op.KernelComputeV2 = attend, ops[2].op.KernelComputeV2 = middle;
-    for (int i = 0; i < 3; i++) {
+    ops[0].op.KernelComputeV2 = compute, ops[1].op.KernelComputeV2 = attend, ops[2].op.KernelComputeV2 = middle, ops[3].op.KernelComputeV2 = attend;
+    for (int i = 0; i < 4; i++) {
       OrtCustomOp *op = &ops[i].op;
       op->version = 17, op->GetName = name, op->GetExecutionProviderType = provider, op->KernelDestroy = destroy;
       op->CreateKernelV2 = i ? create : create_matmul, op->GetInputMemoryType = memory;
