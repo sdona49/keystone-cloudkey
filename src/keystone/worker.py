@@ -3731,7 +3731,7 @@ class WorkerService:
             found = [(int(f.stem) / 1e6 - lead_s, f) for f in Path(tmpdir).glob("*.jpg") if f.stat().st_size]
             if not found:
                 return None
-            at, path = min(found, key=lambda one: abs(one[0] - offset_s))
+            at, path = min(found, key=lambda one: (abs(one[0] - offset_s), one[0]))
             return path.read_bytes(), max(0.0, at)
 
     def _rank_index_candidates(
