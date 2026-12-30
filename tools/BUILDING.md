@@ -25,3 +25,10 @@ graphs) and `git_recipe.py` (8-bit numbers, and the recipe that makes the same f
 ```sh
 python git_export.py pytorch_model.bin 224 work && python git_recipe.py pytorch_model.bin work install/extras/describe
 ```
+
+The recipe for the speech model, in `install/extras/speech`, was made with onnx and onnxruntime 1.32 from the 8-bit file
+that `install/extras.txt` lists:
+
+```sh
+python speech_recipe.py model.int8.onnx work && cp work/speech.json install/extras/speech/
+```

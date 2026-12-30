@@ -1,6 +1,6 @@
 # Benchmarks
 
-Measured on one UniFi Cloud Key Gen1 (MediaTek MT7623, four Cortex-A7 cores, 2 GB memory) on 28 and 29 December 2026,
+Measured on one UniFi Cloud Key Gen1 (MediaTek MT7623, four Cortex-A7 cores, 2 GB memory) on 28 to 30 December 2026,
 with Keystone 0.1.15. Yours will differ with room temperature and what the cameras see.
 
 ## In short
@@ -79,13 +79,15 @@ Measured on 29 December 2026 at 1.04 GHz, through Keystone's own code, with Keys
 
 | Extra | Test | Time | Memory while in use |
 | --- | --- | --- | --- |
-| Speech (Moonshine tiny) | 6.6 s clip | 5.5 s | 102 MB |
+| Speech (Parakeet 110M) | 60 s of steady talking, 3 clips | 34 to 48 s | 240 MB |
+| Speech, small (Moonshine tiny) | 60 s of steady talking, 2 clips | 61 to 66 s | 141 MB |
+| | 6.6 s clip | 5.5 s | |
 | | 25 s clip with 15 s of quiet, distant speech | 16 s | |
 | | 20 s clip of noise only | 5 s, and no words made up | |
 | Description (GIT-base, 8-bit) | one picture | 8.7 to 9.3 s, 12 pictures | 246 MB |
 | Camera detection (YOLOX-nano, ncnn) | one picture at 416x416 | 0.45 s | 107 MB |
 
-The first clip or picture after 5 idle minutes also loads the model: 16 to 18 s for speech and 21 s for a description.
+The first clip or picture after 5 idle minutes also loads the model: about 17 s for speech and 21 s for a description.
 
 What one camera costs, on a stream played at live speed with one picture a second:
 
@@ -115,7 +117,26 @@ photos, with the photo's own labels standing in for Protect's boxes, against let
 The last line drops because a close-up says less about the rest of the photo. Each closer look adds 8 s, and there are
 three at most.
 
-Speech was tried on two recordings of read English, one of them made quiet and noisy. YOLOX-nano scores
+Speech was tried on public recordings with known words. This is the share of words that came out wrong, missing or extra:
+
+| | Moonshine tiny (`speech small`) | Moonshine base | Parakeet 110M (`speech on`) |
+| --- | --- | --- | --- |
+| Meeting, microphone on the table | 49% | 39% | 33% |
+| Meeting, microphone on each person | 37% | 32% | 32% |
+| The same with steady noise, 5 dB below the voices | 72% | 63% | 64% |
+| Read aloud, clean | 4% | 3% | 3% |
+| Read aloud with steady noise, 5 dB below the voice | 16% | 9% | 7% |
+| Read aloud, quiet, with a room's echo added | 51% | 30% | 14% |
+
+The meeting is the hardest of these: ten minutes of quick, unscripted talk from the
+[AMI corpus](https://groups.inf.ed.ac.uk/ami/corpus/) (EN2002), by several people who interrupt each other. The rest is
+80 sentences from [LibriSpeech](https://www.openslr.org/12). These ran on a workstation with the same files. On the one
+clip compared, the Cloud Key wrote nearly the same words. Cutting long clips into other lengths changed little.
+
+Parakeet's published 8-bit file took 47 and 103 s for two of the same clips here, and 25 s to load. `features.sh` turns its
+8-bit convolutions back into ordinary ones on the Cloud Key and keeps the rest at 8 bits. That takes 43 and 34 s, and 17 s to load.
+
+YOLOX-nano scores
 25.8% on COCO against 32.8% for YOLOX-tiny, according to its authors, so it misses more small and distant objects.
 
 Tried and dropped: SmolVLM-256M took over a minute for one of the five parts it cuts a picture into, and Whisper tiny through sherpa-onnx

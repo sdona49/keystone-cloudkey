@@ -6,6 +6,15 @@ port: `v0.1.15-cloudkey.2` would be the second release on Keystone 0.1.15.
 The installer and the weekly update always use the newest `main` and `cloudkey` branches, not a tag. The tags show what
 changed and when.
 
+## v0.1.15-cloudkey.2 (2026-12-30)
+Keystone's source is the `cloudkey` branch at `4c6d2d1`.
+
+- Speech-to-text uses a more accurate model. On public recordings of a meeting, with the microphone on the table, 33% of
+  the words were wrong instead of 49%. It is also faster. If speech is already on, run `features.sh speech on` again to get
+  it. `features.sh speech small` goes back.
+- When the Cloud Key is too busy to finish a clip in time, Protect now gets the first part instead of nothing.
+- A long clip starts sooner, so that its text arrives within the 120 seconds that Protect allows.
+
 ## v0.1.15-cloudkey.1 (2026-12-30)
 First release. Keystone's source is the `cloudkey` branch at `5071bbf`.
 
