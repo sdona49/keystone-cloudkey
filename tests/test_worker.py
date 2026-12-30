@@ -1734,6 +1734,41 @@ async def test_caption_object_types_do_not_filter_on_demand_summary(worker):
     assert worker.status()["captionsSkipped"] == {"camera": 0, "object_type": 0}
 
 
+async def test_small_model_summary_takes_a_key_frame_and_known_names(worker):
+    worker.config.vision.detector_boxes = True
+    worker._nearest_key_frame = AsyncMock(return_value=(b"key frame", 2.0))
+    worker._scan_faces_images = AsyncMock()
+    worker._remember_event_identities("manual", [Identity("Ada", "face")])
+    request = on_demand_request()
+    await execute(worker, request["command"], request["payload"])
+
+    assert worker.vision.describe.await_args.args[0] == [b"key frame"]
+    assert "Ada" in str(worker.vision.describe.await_args.kwargs["people"])
+    worker._extract_frame.assert_not_awaited()
+    worker._scan_faces_images.assert_not_awaited()
+
+    worker._nearest_key_frame.return_value = None  # nothing decoded: the ordinary way
+    await execute(worker, request["command"], request["payload"])
+    worker._extract_frame.assert_awaited_once()
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires ffmpeg")
+async def test_nearest_key_frame(worker, tmp_path):
+    worker.config.ffmpeg_path = "ffmpeg"
+    path = tmp_path / "input.mp4"
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=5",
+        "-c:v", "mpeg4", "-g", "20", "-sc_threshold", "1000000000", str(path),
+    )
+    assert await proc.wait() == 0
+    clip = MediaClip(path.read_bytes())
+    clip.lead_s = 1.0
+    for wanted, nearest in ((0.0, 0.0), (1.4, 1.0), (2.1, 3.0), (9.0, 3.0)):  # key frames at 0, 2 and 4 s of the file
+        jpeg, at = await worker._nearest_key_frame(clip, wanted)
+        assert at == pytest.approx(nearest, abs=0.01) and jpeg.startswith(b"\xff\xd8")
+    assert await worker._nearest_key_frame(MediaClip(b"no video"), 1.0) is None
+
+
 async def test_on_demand_summary_passes_remembered_lpr_identity_as_vehicle(worker):
     worker._remember_event_identities(
         "manual", [Identity("ABC123", "lpr", kind="vehicle", plate="ABC123")],

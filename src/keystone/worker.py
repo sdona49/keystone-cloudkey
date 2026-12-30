@@ -3709,6 +3709,31 @@ class WorkerService:
                     raise RuntimeError(f"ffmpeg frame extract failed: {stderr.decode('utf-8', 'ignore')[:200]}")
         raise RuntimeError("ffmpeg produced no frame")
 
+    async def _nearest_key_frame(self, mp4_bytes: bytes, offset_s: float) -> tuple[bytes, float] | None:
+        """The key frame nearest ``offset_s`` and where it is. Decodes one or two pictures, not a second or two of video."""
+        lead_s = getattr(mp4_bytes, "lead_s", 0.0)
+        with tempfile.TemporaryDirectory(prefix="keystone-vid-") as tmpdir:
+            src = Path(tmpdir) / "clip.mp4"
+            src.write_bytes(mp4_bytes)
+            proc = await asyncio.create_subprocess_exec(
+                self.config.ffmpeg_path, "-nostdin", "-loglevel", "error", "-copyts", "-start_at_zero",
+                "-discard", "nokey", "-skip_frame", "nokey", "-f", "mp4", "-i", str(src), "-an", "-fps_mode", "passthrough",
+                "-vf", self._frame_scale_filter(self.config.vision.max_image_side),
+                "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", "3", "-enc_time_base", "1:1000000",
+                "-f", "image2", "-frame_pts", "1", str(Path(tmpdir) / "%d.jpg"),
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                await proc.wait()
+            except BaseException:
+                await terminate_process(proc, timeout=0.25)
+                raise
+            found = [(int(f.stem) / 1e6 - lead_s, f) for f in Path(tmpdir).glob("*.jpg") if f.stat().st_size]
+            if not found:
+                return None
+            at, path = min(found, key=lambda one: abs(one[0] - offset_s))
+            return path.read_bytes(), max(0.0, at)
+
     def _rank_index_candidates(
         self, body: dict[str, Any], start_ms: int, end_ms: int
     ) -> tuple[
@@ -5865,6 +5890,9 @@ class WorkerService:
         except (ValueError, TypeError):
             window = None
             offset_s = 1.0
+        # Protect waits only 15 s. A slow host with a small model needs most of them for the sentence, so it takes the
+        # picture that is quickest to decode and only the names that the event already has.
+        quick = self.config.vision.detector_boxes
         url = rewrite_export_to_mp4(resolved, window=window)
         data = await self._fetch_bytes(url)
         image_ms = 0
@@ -5873,7 +5901,11 @@ class WorkerService:
             if isinstance(target_ts, int) or isinstance(target_ts, float) and math.isfinite(target_ts):
                 image_ms = int(target_ts)
         else:
-            images = [await self._extract_frame(data, offset_s)]
+            key_frame = await self._nearest_key_frame(data, offset_s) if quick else None
+            if key_frame:
+                images, offset_s = [key_frame[0]], key_frame[1]
+            else:
+                images = [await self._extract_frame(data, offset_s)]
             if ev_start_ms:
                 clip_origin = window[0] if window else ev_start_ms
                 image_ms = self._clip_frame_ts(
@@ -5893,7 +5925,7 @@ class WorkerService:
             query_embeddings.append((None, full_vec))
         # Reuse identities already established for this event by recognizeKeyFrames, plus a
         # fresh face scan of the summary frame.
-        face_result = await self._scan_faces_images(images, cam_id)
+        face_result = None if quick else await self._scan_faces_images(images, cam_id)
         self._log_face_result(evt_id, cam_id or "?", face_result)
         identities = self._merge_identities(
             list(self._event_identities.get(evt_id, [])),
