@@ -60,14 +60,14 @@ enum { NONE, SWISH, QUICK_GELU, RELU, GELU };
 #ifdef A7
 static inline float32x4_t vexp(float32x4_t x) {  // within 2e-7 of exp, relative
   x = vmaxq_f32(vminq_f32(x, vdupq_n_f32(88.3f)), vdupq_n_f32(-87.3f));
-  float32x4_t f = vmlaq_n_f32(vdupq_n_f32(.5f), x, 1.44269504f);
+  float32x4_t f = vfmaq_f32(vdupq_n_f32(.5f), x, vdupq_n_f32(1.44269504f));
   int32x4_t n = vcvtq_s32_f32(f);
   n = vsubq_s32(n, vreinterpretq_s32_u32(vshrq_n_u32(vcgtq_f32(vcvtq_f32_s32(n), f), 31)));  // round down
   float32x4_t m = vcvtq_f32_s32(n), r = vmlsq_n_f32(vmlsq_n_f32(x, m, .693359375f), m, -2.12194440e-4f);
   float32x4_t p = vdupq_n_f32(1.9875691500e-4f);
-  p = vmlaq_f32(vdupq_n_f32(1.3981999507e-3f), p, r), p = vmlaq_f32(vdupq_n_f32(8.3334519073e-3f), p, r);
-  p = vmlaq_f32(vdupq_n_f32(4.1665795894e-2f), p, r), p = vmlaq_f32(vdupq_n_f32(1.6666665459e-1f), p, r);
-  p = vmlaq_f32(vdupq_n_f32(5.0000001201e-1f), p, r), p = vmlaq_f32(vdupq_n_f32(1), p, r), p = vmlaq_f32(vdupq_n_f32(1), p, r);
+  p = vfmaq_f32(vdupq_n_f32(1.3981999507e-3f), p, r), p = vfmaq_f32(vdupq_n_f32(8.3334519073e-3f), p, r);
+  p = vfmaq_f32(vdupq_n_f32(4.1665795894e-2f), p, r), p = vfmaq_f32(vdupq_n_f32(1.6666665459e-1f), p, r);
+  p = vfmaq_f32(vdupq_n_f32(5.0000001201e-1f), p, r), p = vfmaq_f32(vdupq_n_f32(1), p, r), p = vfmaq_f32(vdupq_n_f32(1), p, r);
   return vreinterpretq_f32_s32(vaddq_s32(vreinterpretq_s32_f32(p), vshlq_n_s32(n, 23)));
 }
 static inline float32x4_t vdiv1(float32x4_t d) {  // 1 / d
@@ -86,9 +86,9 @@ static void activate(float *y, long n, int act) {
     float32x4_t v = vld1q_f32(y + i);
     if (act == RELU) v = vmaxq_f32(v, vdupq_n_f32(0));
     else if (act == GELU) {  // x * normal distribution, Abramowitz and Stegun 7.1.26: within 1.5e-7
-      float32x4_t a = vmulq_n_f32(vabsq_f32(v), .70710678f), t = vdiv1(vmlaq_n_f32(vdupq_n_f32(1), a, .3275911f));
-      float32x4_t p = vmlaq_n_f32(vdupq_n_f32(-1.453152027f), t, 1.061405429f);
-      p = vmlaq_f32(vdupq_n_f32(1.421413741f), p, t), p = vmlaq_f32(vdupq_n_f32(-.284496736f), p, t), p = vmlaq_f32(vdupq_n_f32(.254829592f), p, t);
+      float32x4_t a = vmulq_n_f32(vabsq_f32(v), .70710678f), t = vdiv1(vfmaq_f32(vdupq_n_f32(1), a, vdupq_n_f32(.3275911f)));
+      float32x4_t p = vfmaq_f32(vdupq_n_f32(-1.453152027f), t, vdupq_n_f32(1.061405429f));
+      p = vfmaq_f32(vdupq_n_f32(1.421413741f), p, t), p = vfmaq_f32(vdupq_n_f32(-.284496736f), p, t), p = vfmaq_f32(vdupq_n_f32(.254829592f), p, t);
       float32x4_t tail = vmulq_n_f32(vmulq_f32(vmulq_f32(p, t), vexp(vnegq_f32(vmulq_f32(a, a)))), .5f);  // the smaller side
       v = vmulq_f32(v, vbslq_f32(vcgtq_f32(v, vdupq_n_f32(0)), vsubq_f32(vdupq_n_f32(1), tail), tail));
     } else v = vmulq_f32(v, vsigmoid(act == SWISH ? v : vmulq_n_f32(v, 1.702f)));
@@ -218,6 +218,25 @@ typedef struct {
   int failed;
 } Att;
 
+#ifdef A7
+// out[0..15] = sum over c < n of f[c] * x[c * xs + 0..15], and of g[c] * y[c * ys + 0..15] when there is a y. In assembly,
+// because compilers split the A7's multiply-add in two.
+static void score(const float *x, long xs, const float *y, long ys, const float *f, const float *g, long n, float *out) {
+  xs = xs * 4 - 32, ys = ys * 4 - 32;
+#define ROW(p, ps, reg) "vld1.32 {d0-d3},[%[" p "]]!\n vld1.32 {d4-d7},[%[" p "]],%[" ps "]\n" \
+    "vfma.f32 q8,q0," reg "\n vfma.f32 q9,q1," reg "\n vfma.f32 q10,q2," reg "\n vfma.f32 q11,q3," reg "\n"
+#define ZERO "vmov.i32 q8,#0\n vmov.i32 q9,#0\n vmov.i32 q10,#0\n vmov.i32 q11,#0\n"
+#define DONE "subs %[n],%[n],#1\n bne 1b\n vst1.32 {d16-d19},[%[o]]!\n vst1.32 {d20-d23},[%[o]]\n"
+  if (y)
+    __asm__ volatile(ZERO "1: vld1.32 {d28[],d29[]},[%[f]]!\n vld1.32 {d30[],d31[]},[%[g]]!\n" ROW("x", "xs", "q14") ROW("y", "ys", "q15") DONE
+        : [x] "+r"(x), [y] "+r"(y), [f] "+r"(f), [g] "+r"(g), [n] "+r"(n), [o] "+r"(out) : [xs] "r"(xs), [ys] "r"(ys)
+        : "cc", "memory", "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q14", "q15");
+  else
+    __asm__ volatile(ZERO "1: vld1.32 {d28[],d29[]},[%[f]]!\n" ROW("x", "xs", "q14") DONE
+        : [x] "+r"(x), [f] "+r"(f), [n] "+r"(n), [o] "+r"(out) : [xs] "r"(xs) : "cc", "memory", "q0", "q1", "q2", "q3", "q8", "q9", "q10", "q11", "q14");
+}
+#endif
+
 static void head(void *arg, size_t h) {
   Att *a = arg;
   const long T = a->t, D = a->d, dk = D / a->heads, at = h * dk, S = (T + 15) & ~15L, R = a->p ? (2 * T - 1 + 31) & ~15L : 0;
@@ -238,17 +257,7 @@ static void head(void *arg, size_t h) {
 #ifdef A7
     float32x4_t mx = vdupq_n_f32(top), sm = vdupq_n_f32(0);
     for (long j = 0; j < S; j += 16) {
-      float32x4_t s0 = vdupq_n_f32(0), s1 = s0, s2 = s0, s3 = s0;
-      const float *kj = kt + j, *pj = pi + j;
-      for (long c = 0; c < dk; c++, kj += S, pj += R) {
-        float32x2_t f = {qu[c], qw[c]};
-        s0 = vmlaq_lane_f32(s0, vld1q_f32(kj), f, 0), s1 = vmlaq_lane_f32(s1, vld1q_f32(kj + 4), f, 0);
-        s2 = vmlaq_lane_f32(s2, vld1q_f32(kj + 8), f, 0), s3 = vmlaq_lane_f32(s3, vld1q_f32(kj + 12), f, 0);
-        if (!R) continue;
-        s0 = vmlaq_lane_f32(s0, vld1q_f32(pj), f, 1), s1 = vmlaq_lane_f32(s1, vld1q_f32(pj + 4), f, 1);
-        s2 = vmlaq_lane_f32(s2, vld1q_f32(pj + 8), f, 1), s3 = vmlaq_lane_f32(s3, vld1q_f32(pj + 12), f, 1);
-      }
-      vst1q_f32(row + j, s0), vst1q_f32(row + j + 4, s1), vst1q_f32(row + j + 8, s2), vst1q_f32(row + j + 12, s3);
+      score(kt + j, S, R ? pi + j : 0, R, qu, qw, dk, row + j);
     }
     for (long j = T; j < S; j++) row[j] = -1e30f;
     for (long j = 0; j < S; j += 4) mx = vmaxq_f32(mx, vld1q_f32(row + j));
@@ -257,17 +266,9 @@ static void head(void *arg, size_t h) {
     for (long j = 0; j < S; j += 4) { float32x4_t e = vexp(vsubq_f32(vld1q_f32(row + j), mx)); vst1q_f32(row + j, e), sm = vaddq_f32(sm, e); }
     m2 = vadd_f32(vget_low_f32(sm), vget_high_f32(sm)), sum = vget_lane_f32(vpadd_f32(m2, m2), 0);
     for (long c = 0; c < dk; c += 16) {
-      float32x4_t s0 = vdupq_n_f32(0), s1 = s0, s2 = s0, s3 = s0;
-      const float *vj = a->v + at + c;
-      for (long j = 0; j < T; j++, vj += D) {
-        float32x2_t f = vld1_dup_f32(row + j);
-        s0 = vmlaq_lane_f32(s0, vld1q_f32(vj), f, 0), s1 = vmlaq_lane_f32(s1, vld1q_f32(vj + 4), f, 0);
-        s2 = vmlaq_lane_f32(s2, vld1q_f32(vj + 8), f, 0), s3 = vmlaq_lane_f32(s3, vld1q_f32(vj + 12), f, 0);
-      }
-      float *y = a->y + i * D + at + c;
-      vst1q_f32(y, vmulq_n_f32(s0, 1 / sum)), vst1q_f32(y + 4, vmulq_n_f32(s1, 1 / sum));
-      vst1q_f32(y + 8, vmulq_n_f32(s2, 1 / sum)), vst1q_f32(y + 12, vmulq_n_f32(s3, 1 / sum));
+      score(a->v + at + c, D, 0, 0, row, 0, T, a->y + i * D + at + c);
     }
+    for (long c = 0; c < dk; c += 4) vst1q_f32(a->y + i * D + at + c, vmulq_n_f32(vld1q_f32(a->y + i * D + at + c), 1 / sum));
 #else
     memset(row, 0, S * 4);
     for (long c = 0; c < dk; c++) for (long j = 0; j < T; j++) row[j] += qu[c] * kt[c * S + j] + (R ? qw[c] * pi[c * R + j] : 0);
