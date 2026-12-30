@@ -49,7 +49,8 @@ class Ctc:
     def __call__(self, x):
         f = self.features(x)[None]
         names = [i.name for i in self.run_.get_inputs()]
-        best = self.run_.run(None, {names[0]: f, names[1]: np.array([f.shape[2]], "i8")})[0][0].argmax(1)
+        best = self.run_.run(None, dict(zip(names, (f, np.array([f.shape[2]], "i8")))))[0]
+        best = best.reshape(-1, best.shape[-1]).argmax(1)
         blank = len(self.vocab) - 1
         return words(self.vocab[t] for i, t in enumerate(best) if t != blank and (not i or t != best[i - 1]))
 
@@ -69,11 +70,12 @@ class Transducer:
     def __call__(self, x):
         f = self.features(x)[None]
         n = [i.name for i in self.enc.get_inputs()]
-        h, size = self.enc.run(None, {n[0]: f, n[1]: np.array([f.shape[2]], "i8")})[:2]
+        h = self.enc.run(None, dict(zip(n, (f, np.array([f.shape[2]], "i8")))))[0]
+        h = np.ascontiguousarray(h.T)[None] if h.ndim == 2 else h  # conformer.py's graph gives [steps, width]
         blank, t, out, stuck = len(self.vocab) - 1, 0, [], 0
         g, state = self.predict(blank, {k: np.zeros(s, "f4") for k, s in self.states})
         j = [i.name for i in self.join.get_inputs()]
-        while t < size[0]:
+        while t < h.shape[2]:
             logits = self.join.run(None, {j[0]: h[:, :, t:t + 1], j[1]: g})[0].reshape(-1)
             token, skip = int(logits[:blank + 1].argmax()), int(logits[blank + 1:].argmax()) if len(logits) > blank + 1 else 0
             if token != blank:
