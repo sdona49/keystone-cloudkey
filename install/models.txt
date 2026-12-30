@@ -3,5 +3,5 @@
 b556ac8c99757ffb677208af34bc8c6721572114111a6e0aaf5fa69ff0b8d842 mobileclip2-s0/tokenizer.json https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx/resolve/99ca0cde6c76c0c56fcfeace07eb3a340ba17fc0/tokenizer.json
 e5350bb2152eb44fa129b2438d1e39bbbf3c27accfe51cd893ce6e17d028d0b9 lpr/plate_yolox_tiny_640.onnx https://huggingface.co/faisalthaheem/open-lpr-models/resolve/aed0df35ec2891c5a90437041ebeadb592cc516b/onnx/plate_yolox_tiny_640.onnx
 8031afb5fdc6b4d80462c9d542f1284ebd2cfddf5dbacd62609848d7e2855f44 lpr/cct_xs_v2_global.onnx https://github.com/ankandrew/fast-plate-ocr/releases/download/arg-plates/cct_xs_v2_global.onnx
-041f73f47371333d1d17a6fee6c8ab4e6aecabefe398ff32cca4e2d5eaee0af9 face/buffalo_m/det_2.5g.onnx https://huggingface.co/immich-app/buffalo_m/resolve/b95a1bc582b2e58f9555673bdcfd5e14e1fbdc61/detection/model.onnx
+041f73f47371333d1d17a6fee6c8ab4e6aecabefe398ff32cca4e2d5eaee0af9 face/det_2.5g.onnx https://huggingface.co/immich-app/buffalo_m/resolve/b95a1bc582b2e58f9555673bdcfd5e14e1fbdc61/detection/model.onnx
 9cc6e4a75f0e2bf0b1aed94578f144d15175f357bdc05e815e5c4a02b319eb4f face/w600k_mbf.onnx https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_sc.zip
