@@ -1,7 +1,7 @@
 """Speech-to-text and one-sentence descriptions that fit on a Cloud Key.
 
 Keystone can send both jobs to any OpenAI-style server. This one runs beside it, on 127.0.0.1:8099 only:
-  POST /v1/audio/transcriptions   Silero VAD finds the speech, Moonshine tiny writes it down (English)
+  POST /v1/audio/transcriptions   Silero VAD finds the speech, Parakeet 110M or Moonshine tiny writes it down (English)
   POST /v1/chat/completions       GIT-base describes a close-up of the subject, where Protect saw it or YOLOX-nano finds it
 
 Each model runs in a child process that starts on first use and ends after IDLE seconds, which returns all its memory.
@@ -30,14 +30,22 @@ MAX_BODY = 32 << 20
 # ---------------------------------------------------------------- speech
 
 
+def spelling(text):
+    """Parakeet sometimes repeats a letter ("willll", "atttribute"). No English word has the same one three times."""
+    return re.sub(r"([a-z])(?<!w)\1{2,}", r"\1\1", text.strip())
+
+
 class Speech:
     RATE = 16000
 
     def __init__(self):
         import sherpa_onnx
         d = f"{MODELS}/speech"
-        self.asr = sherpa_onnx.OfflineRecognizer.from_moonshine_v2(
-            encoder=f"{d}/encoder_model.ort", decoder=f"{d}/decoder_model_merged.ort", tokens=f"{d}/tokens.txt", num_threads=4)
+        if os.path.exists(f"{d}/model.onnx"):
+            self.asr = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(model=f"{d}/model.onnx", tokens=f"{d}/tokens.txt", num_threads=4)
+        else:
+            self.asr = sherpa_onnx.OfflineRecognizer.from_moonshine_v2(
+                encoder=f"{d}/encoder_model.ort", decoder=f"{d}/decoder_model_merged.ort", tokens=f"{d}/tokens.txt", num_threads=4)
         c = sherpa_onnx.VadModelConfig()
         c.silero_vad.model = f"{d}/silero_vad.onnx"
         c.silero_vad.threshold, c.silero_vad.min_silence_duration = 0.4, 0.4
@@ -69,7 +77,7 @@ class Speech:
             s = self.asr.create_stream()
             s.accept_waveform(self.RATE, audio[a:b])
             self.asr.decode_stream(s)
-            text = s.result.text.strip()
+            text = spelling(s.result.text)
             if re.search(r"\w", text):
                 segments.append({"id": len(segments), "start": start / self.RATE, "end": min(audio.size, start + size) / self.RATE, "text": text})
         return {"text": " ".join(s["text"] for s in segments), "segments": segments, "language": "english", "duration": audio.size / self.RATE}
@@ -412,6 +420,7 @@ def check():
     assert polish("two men standing next to a white truck .", ["Sam"])[0] == "Two men standing next to a white truck."
     assert polish("a black and white photo of a person ' s bike .")[0] == "A person's bike."
     assert polish(" . ") == ("", [], [])
+    assert spelling(" It willll get the atttribute, www. ") == "It will get the attribute, www."
     line = "Known people: %s. Use the name naturally as the subject"
     assert known_people(line % "Sam (identified by face recognition); Ann Lee (identified by UniFi Protect)") == ["Sam", "Ann Lee"]
     assert known_people(line % "Sam (identified on Gate 20s earlier; use ONLY if the vehicle here is visually consistent)") == []

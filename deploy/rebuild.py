@@ -39,6 +39,11 @@ def parts(ops, src):
             yield floats(src, *op[1:]).T.tobytes()
         elif op[0] == "h":  # half precision
             yield floats(src, op[1], op[2] // 4).astype("<f2").tobytes()
+        elif op[0] == "u8f":  # 8-bit weights back to float32
+            w = np.frombuffer(src, "u1", op[2], op[1]).astype("f8")
+            yield ((w - op[3]) * op[4]).astype("<f4").tobytes()
+        elif op[0] == "x80":  # 0..255 to -128..127
+            yield (np.frombuffer(src, "u1", op[2], op[1]) ^ 0x80).tobytes()
         elif op[0] == "s8":
             yield int8(src, *op[1:])[0].tobytes()
         elif op[0] == "q8":
