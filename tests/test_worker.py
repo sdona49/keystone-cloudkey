@@ -2823,12 +2823,10 @@ async def test_detector_boxes_reach_the_model_without_fixtures(worker):
 
 
 async def test_speech_waits_for_captions_but_not_for_long(worker):
-    def job(operation, seq, age):
+    def take(age, seconds=20, payload=None):
         now = time.monotonic()
-        return _QueuedJob(3 if operation == "speechToText" else 1, seq, operation, {}, "", now - age, now + 100)
-
-    def take(age):
-        worker._queue.put_nowait(job("speechToText", 1, age))
+        clip = {"start": 1_000, "end": 1_000 + seconds * 1000} if payload is None else payload
+        worker._queue.put_nowait(_QueuedJob(3, 1, "speechToText", clip, "", now - age, now + 100))
         taken = worker._take_job()
         while not worker._queue.empty():
             worker._queue.get_nowait()
@@ -2839,6 +2837,10 @@ async def test_speech_waits_for_captions_but_not_for_long(worker):
     worker.config.stt.after_captions = True
     assert take(1) is None and worker._speech_timer is not None
     assert take(74) is None and take(76) == "speechToText"
+    # A long clip needs more of Protect's 120 s for itself, up to stt.max_audio_seconds.
+    worker.config.stt.max_audio_seconds = 60
+    for clip in ({"seconds": 60}, {"seconds": 300}, {"payload": {}}, {"payload": {"reqUrl": "/x?start=0&end=60000"}}):
+        assert take(49, **clip) is None and take(51, **clip) == "speechToText"
     worker._active_captions = 0
     assert take(1) == "speechToText"
     worker._speech_timer.cancel()

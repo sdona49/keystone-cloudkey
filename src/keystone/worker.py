@@ -535,18 +535,33 @@ class _QueuedJob:
 _SPEECH_HOLD_SECONDS = 75.0
 
 
+def _speech_hold(payload: dict[str, Any], max_audio_seconds: float) -> float:
+    """How long speech may wait. On a slow host it takes up to its own length, so a long clip starts sooner."""
+    seconds = max_audio_seconds
+    try:
+        query = dict(parse_qsl(urlsplit(str(payload.get("reqUrl") or "")).query))
+        length = (int(payload.get("end") or query["end"]) - int(payload.get("start") or query["start"])) / 1000
+        if length > 0:
+            seconds = min(length, max_audio_seconds)
+    except (KeyError, TypeError, ValueError):
+        pass  # unknown length: expect the longest
+    return max(0.0, min(_SPEECH_HOLD_SECONDS, 110.0 - seconds))
+
+
 class _LiveJobQueue(asyncio.PriorityQueue[_QueuedJob]):
     """Bounded live queue with nonblocking admission and dispatch."""
 
-    def get_runnable(self, *, allow_captions: bool, speech_after: float = 0.0) -> _QueuedJob | None:
-        """``speech_after``: leave speech admitted after this monotonic time in the queue."""
+    def get_runnable(self, *, allow_captions: bool, speech_max_audio: float | None = None) -> _QueuedJob | None:
+        """``speech_max_audio``: let speech wait, for clips of at most this many seconds."""
         if self.empty():
             return None
 
         def waits(job: _QueuedJob) -> bool:
             if job.operation in _EVENT_CAPTIONS:
                 return not allow_captions
-            return bool(speech_after) and job.operation == "speechToText" and job.admitted_at > speech_after
+            if speech_max_audio is None or job.operation != "speechToText":
+                return False
+            return time.monotonic() - job.admitted_at < _speech_hold(job.payload, speech_max_audio)
 
         if not waits(self._queue[0]):
             return self.get_nowait()
@@ -3458,7 +3473,7 @@ class WorkerService:
                     self._active_captions < max(1, self.config.vision.max_concurrency)
                     or not self._retain_event_captions
                 ),
-                speech_after=time.monotonic() - _SPEECH_HOLD_SECONDS if hold_speech else 0.0,
+                speech_max_audio=self.config.stt.max_audio_seconds if hold_speech else None,
             )
             if job is None:
                 if hold_speech and not self._speech_timer:
