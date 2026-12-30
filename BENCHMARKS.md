@@ -4,13 +4,15 @@ Measured on one UniFi Cloud Key Gen1 (MediaTek MT7623, four Cortex-A7 cores, 2 G
 with Keystone 0.1.15. Yours will differ with room temperature and what the cameras see.
 
 ## In short
-- A camera event takes about 7 seconds with one object in it and 20 seconds with eight.
+- A camera event takes about 9 seconds with one object in it and 27 seconds with eight.
 - A search takes 2 to 4 seconds, plus Protect's own lookup. The first search after a restart is slower.
-- One picture takes 0.7 seconds. Keystone's standard search model took 27.6 on this device, at its stock CPU speed.
-- The optional extras fit too: a written description takes 9 seconds, and speech is written down faster than it was spoken.
+- One picture takes 1.3 seconds. Keystone's standard search model took 27.6 on this device, at its stock CPU speed.
+- The optional extras fit too: a written description takes 7 seconds, and a minute of speech 24 to 64.
+- [The largest model that fits](#the-largest-model-that-fits) lists the limit for every job. Time and heat set it, not memory.
 
 ## Whole events and searches
-As installed, at 1.04 GHz, with search, faces and plates on, against a simulated Protect console:
+At 1.04 GHz, with search, faces and plates on, against a simulated Protect console. These were measured with 192x192 search
+pictures and the smaller face finder. The current ones add about 0.6 s per object and 1.8 s per event with two pictures:
 
 | Test | Time |
 | --- | --- |
@@ -24,21 +26,19 @@ Four real events from Protect took 4.3, 9.5 and 11.6 seconds, and 41.6 for the f
 few to give an average.
 
 ## Each model
-The middle result of three runs of `tools/benchmark.sh`, at 1.04 GHz with Keystone running. They agreed within 10%,
-except for one 7.2 s on the first line's ONNX Runtime test:
+At 1.04 GHz with Keystone running. `tools/benchmark.sh` measures the same on yours:
 
 | Model | As installed | Picture or text | Same model on ONNX Runtime |
 | --- | --- | --- | --- |
-| Picture to search vector (MobileCLIP2-S0) | **0.70 s** (ncnn) | 192x192 | 3.3 s, at 256x256 |
-| Find faces (SCRFD 500M) | **0.11 s** (ncnn) | 320x320 | 0.31 s |
+| Picture to search vector (MobileCLIP2-S0) | **1.3 s** (ncnn) | 256x256 | 3.3 s |
+| Find faces (SCRFD 2.5G) | **0.98 s** (ncnn) | 640x640 | 2.8 s |
 | Recognise one face (ArcFace MobileFaceNet) | **0.24 s** (ncnn) | 112x112 | 0.51 s |
 | Find licence plates (YOLOX tiny) | **0.98 s** (ncnn) | 416x416 | 2.6 s |
 | Read one plate (CCT XS) | **0.15 s** (ONNX Runtime) | 128x64 | same |
 | Search text to vector (MobileCLIP2-S0) | **1.0 s** (ONNX Runtime) | 77 tokens | same |
 
 [ncnn](https://github.com/Tencent/ncnn) and ONNX Runtime are the two programs that can run these models. This port uses
-ncnn where it is faster. The search model's original file only accepts 256x256 pictures, so part of its gain comes from
-the smaller picture.
+ncnn where it is faster.
 
 A search through 20,000 stored vectors without an index took 2.1 s. Keystone used 424 MB of memory and the database 68 to
 134 MB. About 1.4 GB stayed free.
@@ -50,14 +50,38 @@ the right photo among 500 from COCO val2017, using one caption for each. Times a
 | Model and picture size | One picture | Right photo first | In the top 5 |
 | --- | --- | --- | --- |
 | CLIP ViT-L/14 (uint8), 224x224, Keystone's standard | 27.6 s | 65% | 89% |
-| MobileCLIP2-S0, 256x256 | 1.7 s | 69% | 94% |
+| **MobileCLIP2-S0, 256x256, used here** | **1.7 s** | **69%** | **94%** |
 | MobileCLIP2-S0, 224x224 | 1.3 s | 68% | 94% |
-| **MobileCLIP2-S0, 192x192, used here** | **1.0 s** | **63%** | **90%** |
+| MobileCLIP2-S0, 192x192, used until 30 December | 1.0 s | 63% | 90% |
 | MobileCLIP2-S0, 160x160 | 0.7 s | 58% | 86% |
 | MobileCLIP2-S0, 128x128 | 0.4 s | 52% | 82% |
 
 These are everyday photos with written captions, not camera footage, so they compare the models. They do not predict how
 well a search finds your events.
+
+Pictures saved at 192x192 stay searchable next to new ones at 256x256, because the model is the same. With half of the
+photos at each size, the right one came first 64 to 67% of the time.
+
+## The largest model that fits
+For each job, what the next step up brings and costs on this device, at 1.04 GHz. Accuracy is on public photos and
+recordings, and only compares models with each other.
+
+| Job | In use | Next steps tried | What stops them |
+| --- | --- | --- | --- |
+| Search | MobileCLIP2-S0 at 256: 69%, 1.3 s | S2 at 224: 72%, 3.1 s. S3 at 256: 76%, 7.2 s and 470 MB | An event has up to eight objects, and each needs one picture. S0 at 320 is no better |
+| Finding faces | SCRFD 2.5G at 640: finds 80%, 0.98 s | SCRFD 10G at 640: 85%, 2.6 s | Time, for few more faces that are large enough to recognise |
+| Recognising faces | MobileFaceNet, 0.24 s | ResNet-50, 1.2 s and 560 MB | Memory next to speech, and every saved face would need enrolling again |
+| Finding plates | YOLOX tiny at 416: 83%, 0.98 s | The same at 512: 81%, at 640: 71% | Nothing: 416 is best on 300 public photos |
+| Speech | Parakeet 0.6B for as much as time allows, then 110M (`speech best`) | 0.6B for everything | 1.7 s per second of talking, and Protect waits 120 s |
+| Descriptions | GIT-base, 7.4 s | GIT-large, 21 s | It names a person in 94% of photos against 92%, for three times the time |
+| Third-party cameras | YOLOX-nano, 0.45 s | YOLOX-tiny, about 1 s | One picture a second is the least that follows a moving person |
+
+The faces are 1,470 of the [WIDER FACE](http://shuoyang1213.me/WIDERFACE/) validation set. The old finder, SCRFD 500M at 320x320, found
+63% of them in 0.10 s, and 17% of those smaller than a twenty-fifth of the picture. The new one finds 53% of the small ones.
+
+**Everything at once.** A clip with 23 seconds of talking, two descriptions, and the search, face and plate models all ran at the
+same time without running out of memory. The clip took 19 s, because the speech server uses only the fast model while
+something else waits. The CPU reached 86 °C and was slowed down for a while, so heat is what more work would run into first.
 
 ## CPU speed and heat
 Ubiquiti runs this CPU at 747.5 MHz and the port runs it at 1.04 GHz. The firmware does not slow the CPU down when it
@@ -75,19 +99,23 @@ There were no wrong results or kernel errors at any speed that finished. A hot r
 ## Optional extras
 Keystone's own models for these are too slow here. The first stage of the smallest Whisper model alone takes over 13 s for
 30 s of audio, and Keystone's smallest camera detector falls behind a single stream. `features.sh` installs smaller ones.
-Measured on 29 December 2026 at 1.04 GHz, through Keystone's own code, with Keystone running and otherwise idle:
+Measured on 29 and 30 December 2026 at 1.04 GHz, through Keystone's own code, with Keystone running and otherwise idle:
 
 | Extra | Test | Time | Memory while in use |
 | --- | --- | --- | --- |
-| Speech (Parakeet 110M) | 60 s of steady talking, 3 clips | 34 to 48 s | 240 MB |
+| Speech (`speech on`, Parakeet 110M) | 60 s of steady talking | 24 to 35 s | 185 MB |
+| | 24 s of steady talking | 10 s | |
+| Speech (`speech best`, with Parakeet 0.6B) | 60 s of steady talking, a third of it by the large model | 64 s | 690 MB |
+| | 24 s of steady talking, all of it by the large model | 43 s | |
 | Speech, small (Moonshine tiny) | 60 s of steady talking, 2 clips | 61 to 66 s | 141 MB |
 | | 6.6 s clip | 5.5 s | |
 | | 25 s clip with 15 s of quiet, distant speech | 16 s | |
 | | 20 s clip of noise only | 5 s, and no words made up | |
-| Description (GIT-base, 8-bit) | one picture | 8.7 to 9.3 s, 12 pictures | 246 MB |
+| Description (GIT-base) | one picture | 6.8 to 7.5 s | 253 MB |
 | Camera detection (YOLOX-nano, ncnn) | one picture at 416x416 | 0.45 s | 107 MB |
 
-The first clip or picture after 5 idle minutes also loads the model: about 17 s for speech and 21 s for a description.
+The first clip or picture after 5 idle minutes also loads the model: 5 to 14 s. The large speech model is 600 MB and the flash
+reads 23 MB/s, so its file is kept in memory that nothing else uses. When it isn't there, less of a clip is written by it.
 
 What one camera costs, on a stream played at live speed with one picture a second:
 
@@ -114,7 +142,7 @@ photos, with the photo's own labels standing in for Protect's boxes, against let
 | Sentence names the subject when it fills less than a tenth of the photo, 73 photos | 62% | 92% |
 | Descriptive words also used by a person, all 216 | 80% | 75% |
 
-The last line drops because a close-up says less about the rest of the photo. Each closer look adds 8 s, and there are
+The last line drops because a close-up says less about the rest of the photo. Each closer look adds 7 s, and there are
 three at most.
 
 Speech was tried on public recordings with known words. This is the share of words that came out wrong, missing or extra:
@@ -133,13 +161,23 @@ The meeting is the hardest of these: ten minutes of quick, unscripted talk from 
 80 sentences from [LibriSpeech](https://www.openslr.org/12). These ran on a workstation with the same files. On the one
 clip compared, the Cloud Key wrote nearly the same words. Cutting long clips into other lengths changed little.
 
-Parakeet's published 8-bit file took 47 and 103 s for two of the same clips here, and 25 s to load. `features.sh` turns its
-8-bit convolutions back into ordinary ones on the Cloud Key and keeps the rest at 8 bits. That takes 43 and 34 s, and 17 s to load.
+The large model was compared with the 110M one on single sentences from the same public sets, 300 from meetings with the
+microphone on the table and 150 read aloud, in this port's own format:
+
+| | Parakeet 110M (`speech on`) | Parakeet 0.6B (added by `speech best`) |
+| --- | --- | --- |
+| Meeting, microphone on the table | 44% | 33% |
+| Read aloud, harder voices | 6% | 4% |
+| The same meetings as 20 one-minute clips, start to finish | 40% | 34% |
+
+**Why these models are faster than their published files.** ONNX Runtime has no fast 8-bit code for this CPU. This port brings
+its own operators, `ck_ops.so`, and [tools/BUILDING.md](tools/BUILDING.md) says how they work. The 110M model needs 10 s for a
+clip that took 21 with ONNX Runtime's own code, with the same share of wrong words. A description needs 7.4 s instead of 8.9.
 
 YOLOX-nano scores
 25.8% on COCO against 32.8% for YOLOX-tiny, according to its authors, so it misses more small and distant objects.
 
-Tried and dropped: SmolVLM-256M took over a minute for one of the five parts it cuts a picture into, and Whisper tiny through sherpa-onnx
+Tried and dropped: Canary 180M (42% of the meeting words wrong, no better than Parakeet 110M for the time), SmolVLM-256M took over a minute for one of the five parts it cuts a picture into, and Whisper tiny through sherpa-onnx
 took 50 s for a 17 s clip.
 
 ## Run it yourself

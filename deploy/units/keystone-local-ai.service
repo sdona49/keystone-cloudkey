@@ -9,7 +9,7 @@ KillMode=control-group
 Restart=always
 RestartSec=10
 Nice=10
-MemoryLimit=900M
+MemoryLimit=1200M
 OOMScoreAdjust=900
 [Install]
 WantedBy=multi-user.target

@@ -155,7 +155,7 @@ E
   done < $DL/src/install/models.txt
   say "Converting models for this CPU"
   cp $DL/src/deploy/rebuild.py $M/; cp -r $DL/src/install/models/. $M/; chown -R 10001:10001 $M
-  local m; for m in face/det_500m face/w600k_mbf lpr/plate_yolox_tiny_640 mobileclip2-s0/vision_model; do
+  local m; for m in face/det_2.5g face/w600k_mbf lpr/plate_yolox_tiny_640 mobileclip2-s0/vision_model; do
     in_root 10001 python3 /var/lib/keystone/models/rebuild.py /var/lib/keystone/models/$m.json /var/lib/keystone/models/$m.onnx \
       /var/lib/keystone/models/$m.ncnn.bin || die "could not convert $m"
     rm $M/$m.json

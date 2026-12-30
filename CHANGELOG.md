@@ -9,9 +9,18 @@ changed and when.
 ## v0.1.15-cloudkey.2 (2026-12-30)
 Keystone's source is the `cloudkey` branch at `4c6d2d1`.
 
-- Speech-to-text uses a more accurate model. On public recordings of a meeting, with the microphone on the table, 33% of
-  the words were wrong instead of 49%. It is also faster. If speech is already on, run `features.sh speech on` again to get
-  it. `features.sh speech small` goes back.
+- Speech-to-text uses more accurate models. `speech on` is now Parakeet 110M. The new `speech best` adds Parakeet 0.6B and
+  lets it write down as much of a clip as time allows. On one-minute clips of a meeting with the microphone on the table,
+  40% of the words were wrong with the first and 34% with the second. `features.sh speech small` goes back to the old model.
+- Speech and descriptions run on this port's own fast code for this CPU: a clip that took 21 s takes 10 with the same model,
+  and a description takes 7.4 s instead of 8.9. Run `features.sh speech on` or `speech best`, and `descriptions on`, again
+  to get them.
+- Search looks at sharper pictures (256x256): the right photo came first for 69% of test searches instead of 63%. Pictures
+  saved earlier stay searchable. A better face finder finds 80% of the faces in a public test instead of 63%. An event takes
+  a few seconds longer. New installs get both. An installed Cloud Key keeps what it has until it is installed again.
+- BENCHMARKS.md lists the largest model that fits for each job.
+- Clips are received in a way that should avoid a crash of the Cloud Key's old kernel, which happened once in testing.
+  Its cause is likely but not proven.
 - When the Cloud Key is too busy to finish a clip in time, Protect now gets the first part instead of nothing.
 - A long clip starts sooner, so that its text arrives within the 120 seconds that Protect allows.
 

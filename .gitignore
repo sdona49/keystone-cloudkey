@@ -2,9 +2,10 @@
 *.bin
 *.npz
 *.so
+!install/extras/ck_ops.so
 *.tgz
 *.key
 *.pem
 state/
 __pycache__/
-!install/extras/describe/*.onnx
+!install/extras/*/*.onnx

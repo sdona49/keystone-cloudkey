@@ -1,18 +1,22 @@
 """Speech-to-text and one-sentence descriptions that fit on a Cloud Key.
 
 Keystone can send both jobs to any OpenAI-style server. This one runs beside it, on 127.0.0.1:8099 only:
-  POST /v1/audio/transcriptions   Silero VAD finds the speech, Parakeet 110M or Moonshine tiny writes it down (English)
+  POST /v1/audio/transcriptions   Silero VAD finds the speech, Parakeet 0.6B, Parakeet 110M or Moonshine tiny writes it down
+                                  (English)
   POST /v1/chat/completions       GIT-base describes a close-up of the subject, where Protect saw it or YOLOX-nano finds it
 
 Each model runs in a child process that starts on first use and ends after IDLE seconds, which returns all its memory.
 """
 import base64
+import ctypes
 import email
 import email.policy
 import io
 import json
+import mmap
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -26,6 +30,7 @@ PORT = int(os.environ.get("LOCAL_AI_PORT", "8099"))
 IDLE = float(os.environ.get("LOCAL_AI_IDLE", "300"))
 LIMIT = 80.0  # seconds one job may take; Keystone gives up after 90
 BEGAN = time.monotonic()
+HURRY = []  # filled while another job waits
 MAX_BODY = 32 << 20
 
 # ---------------------------------------------------------------- speech
@@ -33,31 +38,154 @@ MAX_BODY = 32 << 20
 
 def spelling(text):
     """Parakeet sometimes repeats a letter ("willll", "atttribute"). No English word has the same one three times."""
-    return re.sub(r"([a-z])(?<!w)\1{2,}", r"\1\1", text.strip())
+    return re.sub(r"([a-z])(?<!w)\1{2,}", r"\1\1", re.sub(r"([xjq])\1+", r"\1", text.strip()))
+
+
+def session(path):
+    """An ONNX model on all four cores. ck_ops.so holds this port's own faster operators, which the newer models need."""
+    import onnxruntime as ort
+    o = ort.SessionOptions()
+    o.intra_op_num_threads, o.log_severity_level = 4, 3
+    o.enable_cpu_mem_arena = False
+    ops = os.path.join(os.path.dirname(path), "ck_ops.so")
+    if os.path.exists(ops):
+        o.register_custom_ops_library(ops)
+    return ort.InferenceSession(path, o, providers=["CPUExecutionProvider"])
+
+
+def not_in_memory(path):
+    """How many bytes of a file still have to come from the slow flash (about 23 MB/s)."""
+    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY) as m:
+        pages = (ctypes.c_ubyte * (-(-len(m) // mmap.PAGESIZE)))()
+        first = ctypes.c_char.from_buffer(m)
+        failed = ctypes.CDLL(None).mincore(ctypes.c_void_p(ctypes.addressof(first)), ctypes.c_size_t(len(m)), pages)
+        del first
+        return len(m) if failed else mmap.PAGESIZE * sum(1 for p in bytes(pages) if not p & 1)
+
+
+def mel_filters(bins, fft=512, rate=16000):
+    """librosa's "slaney" filters: evenly spaced below 1 kHz, logarithmic above, equal area."""
+    import numpy as np
+    low, high = 1000, 27 / np.log(6.4)
+    edges = np.linspace(0, 15 + np.log(rate / 2 / low) * high, bins + 2)
+    edges = np.where(edges < 15, edges * 200 / 3, low * np.exp((edges - 15) / high))
+    f = np.linspace(0, rate / 2, fft // 2 + 1)
+    up, down = (f - edges[:-2, None]) / np.diff(edges)[:-1, None], (edges[2:, None] - f) / np.diff(edges)[1:, None]
+    return (np.maximum(0, np.minimum(up, down)) * (2 / (edges[2:] - edges[:-2]))[:, None]).astype("f4")
+
+
+def mel(x, filters):
+    """What NVIDIA's NeMo models hear: the loudness of each band every 10 ms, evened out per band."""
+    import numpy as np
+    window = np.zeros(512, "f4")
+    window[56:456] = np.hanning(400)
+    x = np.pad(np.concatenate([x[:1], x[1:] - .97 * x[:-1]]).astype("f4"), 256)
+    frames = np.lib.stride_tricks.sliding_window_view(x, 512)[:max(1, (len(x) - 512) // 160) * 160:160]
+    out = np.empty((len(filters), len(frames)), "f4")
+    for i in range(0, len(frames), 256):  # in parts, to stay small in memory
+        power = np.abs(np.fft.rfft(frames[i:i + 256] * window)) ** 2
+        out[:, i:i + 256] = np.log(filters @ power.T.astype("f4") + 2.0 ** -24)
+    return (out - out.mean(1, keepdims=True)) / (out.std(1, ddof=min(1, len(frames) - 1), keepdims=True) + 1e-5)
+
+
+class Parakeet:
+    """NVIDIA's Parakeet in the port's own format. With a decoder beside it, each step picks a word piece and how far to
+    move on (TDT); without one, it picks one piece per 80 ms (CTC)."""
+
+    def __init__(self, d):
+        import numpy as np
+        self.encoder = session(f"{d}/enc.onnx")
+        self.filters = mel_filters(self.encoder.get_inputs()[0].shape[1])
+        with open(f"{d}/tokens.txt", encoding="utf-8") as f:
+            self.vocab = [line.rstrip("\n").rsplit(" ", 1)[0] for line in f]
+        self.blank, self.decoder = len(self.vocab) - 1, None
+        if os.path.exists(f"{d}/decoder.int8.onnx"):
+            self.decoder, self.joiner = session(f"{d}/decoder.int8.onnx"), session(f"{d}/joiner.int8.onnx")
+            self.state = [(i.name, np.zeros([n if isinstance(n, int) else 1 for n in i.shape], "f4")) for i in self.decoder.get_inputs()[2:]]
+
+    def follow(self, token, state):
+        import numpy as np
+        a, b = (i.name for i in self.decoder.get_inputs()[:2])
+        g, _, *new = self.decoder.run(None, {a: np.array([[token]], "i4"), b: np.array([1], "i4"), **state})
+        return g, {name: v for (name, _), v in zip(self.state, new)}
+
+    def tokens(self, h):
+        import numpy as np
+        if not self.decoder:
+            best = h.argmax(1)
+            return [t for i, t in enumerate(best) if t != self.blank and (not i or t != best[i - 1])]
+        out, t, stuck, ahead = [], 0, 0, 8  # look at eight steps of 80 ms at once: most of them say "nothing yet"
+        g, state = self.follow(self.blank, dict(self.state))
+        a, b = (i.name for i in self.joiner.get_inputs())
+        while t < len(h):
+            part = h[t:t + ahead, :, None]
+            scores = self.joiner.run(None, {a: part, b: np.repeat(g, len(part), 0)})[0].reshape(len(part), -1)
+            start = t
+            while t < start + len(part):
+                row = scores[t - start]
+                token, skip = int(row[:self.blank + 1].argmax()), int(row[self.blank + 1:].argmax())
+                if token == self.blank:
+                    t, stuck = t + max(1, skip), 0
+                    continue
+                out.append(token)
+                stuck = 0 if skip else stuck + 1
+                t += skip or stuck > 9
+                g, state = self.follow(token, state)
+                break
+        return out
+
+    def __call__(self, x):
+        h = self.encoder.run(None, {"x": mel(x, self.filters)[None]})[0]
+        return "".join(self.vocab[t] for t in self.tokens(h)).replace("\u2581", " ").strip()
 
 
 class Speech:
     RATE = 16000
+    # Seconds of work per second of talking on a Cloud Key, to start with. The large model writes down as much as time allows.
+    LARGE, NORMAL = 1.7, 0.5
+    JOIN = 1.0  # seconds
+    HEAR = 0.25  # how sure the voice detector must be
 
     def __init__(self):
         import sherpa_onnx
         d = f"{MODELS}/speech"
-        if os.path.exists(f"{d}/model.onnx"):
-            self.asr = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(model=f"{d}/model.onnx", tokens=f"{d}/tokens.txt", num_threads=4)
-        else:
-            self.asr = sherpa_onnx.OfflineRecognizer.from_moonshine_v2(
+        self.pace, self.models = [self.NORMAL, self.LARGE], [None, None]
+        self.folders = [d if os.path.exists(f"{d}/enc.onnx") else None, f"{d}/large" if os.path.exists(f"{d}/large/enc.onnx") else None]
+        if not self.folders[0]:
+            asr = sherpa_onnx.OfflineRecognizer.from_moonshine_v2(
                 encoder=f"{d}/encoder_model.ort", decoder=f"{d}/decoder_model_merged.ort", tokens=f"{d}/tokens.txt", num_threads=4)
+
+            def write(x):
+                s = asr.create_stream()
+                s.accept_waveform(self.RATE, x)
+                asr.decode_stream(s)
+                return s.result.text
+            self.models[0] = write
         c = sherpa_onnx.VadModelConfig()
         c.silero_vad.model = f"{d}/silero_vad.onnx"
-        c.silero_vad.threshold, c.silero_vad.min_silence_duration = 0.4, 0.4
+        c.silero_vad.threshold, c.silero_vad.min_silence_duration = self.HEAR, 0.4
         c.silero_vad.min_speech_duration, c.silero_vad.max_speech_duration = 0.25, 12
         c.sample_rate = self.RATE
         self.vad = sherpa_onnx.VoiceActivityDetector(c, buffer_size_in_seconds=150)
         self.began = BEGAN  # the first clip also waits for the model to load
 
-    def run(self, wav):
+    def work(self, which, talk):
+        """Seconds until this model has written down ``talk`` seconds, with loading."""
+        load = 0 if self.models[which] or not talk else 3 + not_in_memory(f"{self.folders[which]}/enc.bin") / 20e6
+        return load + talk * self.pace[which]
+
+    def best(self, part, rest, left):
+        """1, the large model, for this part (seconds) if the normal one can still finish the ``rest`` in the time ``left``.
+        Also whether that model was loaded just now: its file is only read when it first runs."""
+        which = int(bool(self.folders[1]) and not HURRY and self.work(1, part) + self.work(0, rest) < left)
+        new = not self.models[which]
+        if new:
+            self.models[which] = Parakeet(self.folders[which])
+        return which, new
+
+    def run(self, wav, waited):
         import numpy as np
-        began, self.began = self.began or time.monotonic(), None
+        began, self.began = (self.began or time.monotonic()) - waited, None
         with wave.open(io.BytesIO(wav)) as w:
             if w.getsampwidth() != 2 or w.getframerate() != self.RATE:
                 raise ValueError("send 16 kHz 16-bit WAV")
@@ -72,20 +200,33 @@ class Speech:
             self.vad.accept_waveform(audio[i:i + step])
         self.vad.flush()
         while not self.vad.empty():
-            parts.append((self.vad.front.start, len(self.vad.front.samples)))
+            start, size = self.vad.front.start, len(self.vad.front.samples)
             self.vad.pop()
-        segments = []
-        for start, size in parts:
-            if time.monotonic() - began > LIMIT - 15:  # busy with something else: the first part is better than nothing
+            if parts and start - sum(parts[-1]) < self.JOIN * self.RATE and start + size - parts[-1][0] <= 12 * self.RATE:
+                start, size = parts[-1][0], start + size - parts[-1][0]  # a short pause: whole sentences come out better
+                parts.pop()
+            parts.append((start, size))
+        longest = 15 * self.RATE  # the models take 16 s at once
+        parts = [(start + i * size // n, size // n) for start, size in parts for n in [-(-size // longest)] for i in range(n)]
+        # Halfway back to the usual pace: a hot or busy spell must not rule out the large model for good.
+        self.pace = [(p + usual) / 2 for p, usual in zip(self.pace, (self.NORMAL, self.LARGE))]
+        segments, large, total = [], 0, sum(size for _, size in parts)
+        for n, (start, size) in enumerate(parts):
+            left = LIMIT - 15 - (time.monotonic() - began)
+            if left < 0:  # busy with something else: the first part is better than nothing
                 print(f"speech: out of time, wrote down the first {start / self.RATE:.0f} s", file=sys.stderr, flush=True)
                 break
+            which, new = self.best(size / self.RATE + .4, sum(s / self.RATE + .4 for _, s in parts[n + 1:]), left)
+            large += size * which
             a, b = max(0, start - 3200), min(audio.size, start + size + 3200)  # 0.2 s of context on each side
-            s = self.asr.create_stream()
-            s.accept_waveform(self.RATE, audio[a:b])
-            self.asr.decode_stream(s)
-            text = spelling(s.result.text)
+            t = time.monotonic()
+            text = spelling(self.models[which](audio[a:b]))
+            if size > 3 * self.RATE and not new:  # the pace depends on heat and on what else runs
+                self.pace[which] = (self.pace[which] + (time.monotonic() - t) * self.RATE / size) / 2
             if re.search(r"\w", text):
                 segments.append({"id": len(segments), "start": start / self.RATE, "end": min(audio.size, start + size) / self.RATE, "text": text})
+        print(f"speech: {total / self.RATE:.0f} s of talking, {large / self.RATE:.0f} s of it by the large model, "
+              f"at {self.pace[1]:.2f} and {self.pace[0]:.2f} s a second", file=sys.stderr, flush=True)
         return {"text": " ".join(s["text"] for s in segments), "segments": segments, "language": "english", "duration": audio.size / self.RATE}
 
 
@@ -206,16 +347,9 @@ class Describe:
     MEAN, STD = (.48145466, .4578275, .40821073), (.26862954, .26130258, .27577711)
 
     def __init__(self):
-        import onnxruntime as ort
         d = f"{MODELS}/describe"
-
-        def load(name):
-            o = ort.SessionOptions()
-            o.intra_op_num_threads, o.log_severity_level = 4, 3
-            o.enable_cpu_mem_arena = False
-            return ort.InferenceSession(f"{d}/{name}", o, providers=["CPUExecutionProvider"])
-
-        self.finder, self.look, self.say = load("yolox_nano.onnx"), load("look224.onnx"), load("say.onnx")
+        self.fast = os.path.exists(f"{d}/look.onnx")  # in the port's own format
+        self.finder, self.look, self.say = (session(f"{d}/{name}.onnx") for name in ("yolox_nano", "look" if self.fast else "look224", "say"))
         with open(f"{d}/vocab.txt", encoding="utf-8") as f:
             self.vocab = f.read().split("\n")
 
@@ -255,7 +389,8 @@ class Describe:
         k, v = self.look.run(None, {"image": x})
         ids, sure = [101], []
         while len(ids) < words:
-            logits, k, v = self.say.run(None, {"tok": np.array([[ids[-1]]], "i8"), "pos": np.array([[len(ids) - 1]], "i8"), "k": k, "v": v})
+            tok, pos = np.array([ids[-1]], "i8"), np.array([len(ids) - 1], "i8")
+            logits, k, v = self.say.run(None, {"tok": tok if self.fast else tok[None], "pos": pos if self.fast else pos[None], "k": k, "v": v})
             logits = np.ravel(logits).astype("f8")
             ids.append(int(logits.argmax()))
             sure.append(-np.log(np.exp(logits - logits.max()).sum()))
@@ -268,7 +403,7 @@ class Describe:
                 out += w[2:] if w.startswith("##") else " " + w
         return out, float(np.mean(sure))
 
-    def run(self, body):
+    def run(self, body, waited):
         from PIL import Image
         text, pictures = "", []
         for message in json.loads(body)["messages"]:
@@ -306,17 +441,38 @@ class Describe:
 
 # ---------------------------------------------------------------- one child process per model
 
+def receive(stream, size):
+    """``size`` bytes from a pipe or connection, into memory that is already in use.
+
+    A Cloud Key's old kernel crashed once, copying into a page that a process had asked for and not yet touched. That was
+    most likely while a new clip arrived.
+    """
+    data = bytearray(size)
+    data[::mmap.PAGESIZE] = b"\1" * len(range(0, size, mmap.PAGESIZE))
+    left = memoryview(data)
+    while left:
+        n = stream.readinto(left[:1 << 16])
+        if not n:
+            raise EOFError("the sender stopped early")
+        left = left[n:]
+    return data
+
+
 JOBS = {"speech": Speech, "describe": Describe}
+HEAD = struct.Struct("<If?3x")  # bytes that follow, seconds already waited, whether another job waits
 
 
 def child(name):
     out, sys.stdout = os.fdopen(os.dup(1), "wb"), sys.stderr
     os.dup2(2, 1)  # a library that prints must not break the answers
+    signal.signal(signal.SIGUSR1, lambda *_: HURRY.append(1))
     model = JOBS[name]()
-    while head := sys.stdin.buffer.read(4):
-        body = sys.stdin.buffer.read(struct.unpack("<I", head)[0])
+    while head := sys.stdin.buffer.read(HEAD.size):
+        size, waited, hurry = HEAD.unpack(head)
+        body = receive(sys.stdin.buffer, size)
+        HURRY[:] = [1] * hurry
         try:
-            answer = {"ok": model.run(body)}
+            answer = {"ok": model.run(body, waited)}
         except Exception as e:  # noqa: BLE001 - report it and stay ready for the next job
             answer = {"error": f"{type(e).__name__}: {e}"[:300]}
         data = json.dumps(answer).encode()
@@ -326,6 +482,7 @@ def child(name):
 
 class Worker:
     busy = threading.Lock()  # one job at a time: each already uses every core
+    count, waiting, running = threading.Lock(), 0, None
 
     def __init__(self, name):
         self.name, self.proc, self.used = name, None, 0.0
@@ -339,16 +496,24 @@ class Worker:
             self.proc = None
 
     def ask(self, body):
+        asked = time.monotonic()
+        with Worker.count:
+            Worker.waiting += 1
+            if Worker.running:
+                Worker.running.send_signal(signal.SIGUSR1)  # finish soon
         with Worker.busy:
             started = time.monotonic()
             if self.proc is None or self.proc.poll() is not None:
                 self.stop()
                 self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), self.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             proc = self.proc
-            alarm = threading.Timer(LIMIT, proc.kill)
+            alarm = threading.Timer(max(10, LIMIT - (started - asked)), proc.kill)
             alarm.start()
+            with Worker.count:
+                Worker.waiting -= 1
+                Worker.running, hurry = proc, Worker.waiting > 0
             try:
-                proc.stdin.write(struct.pack("<I", len(body)) + body)
+                proc.stdin.write(HEAD.pack(len(body), started - asked, hurry) + body)
                 proc.stdin.flush()
                 head = proc.stdout.read(4)
                 if len(head) < 4:
@@ -358,6 +523,8 @@ class Worker:
                 self.stop()
                 raise
             finally:
+                with Worker.count:
+                    Worker.running = None
                 alarm.cancel()
                 self.used = time.monotonic()
         # Times only: what was said or seen belongs in Protect, not in the system log.
@@ -370,13 +537,30 @@ class Worker:
 WORKERS = {name: Worker(name) for name in JOBS}
 
 
+def read_ahead(path):
+    """Keep the large model's file in memory that nothing else uses. The system can take it back at any time. From the slow
+    flash the model loads in half a minute, and a clip has little more than one."""
+    with open("/proc/meminfo", encoding="ascii") as f:
+        free = int(re.search(r"MemFree:\s+(\d+)", f.read()).group(1)) << 10
+    if 1 << 20 < not_in_memory(path) < free - (50 << 20):
+        with open(path, "rb") as f:
+            at = 0
+            while at < os.fstat(f.fileno()).st_size and not Worker.busy.locked():
+                os.posix_fadvise(f.fileno(), at, 1 << 22, os.POSIX_FADV_WILLNEED)
+                at += 1 << 22
+                time.sleep(0.2)
+
+
 def tidy():
+    large = f"{MODELS}/speech/large/enc.bin"
     while True:
         time.sleep(min(30, IDLE))
         with Worker.busy:
             for w in WORKERS.values():
                 if w.proc and time.monotonic() - w.used > IDLE:
                     w.stop()
+        if os.path.exists(large):
+            read_ahead(large)
 
 
 def form_file(kind, body):
@@ -413,10 +597,10 @@ class Handler(BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length") or 0)
         if not name or not 0 < size <= MAX_BODY:
             return self.reply(413 if name else 404, {"error": "not found or too large"})
-        body = self.rfile.read(size)
         try:
+            body = bytes(receive(self.rfile, size))
             self.reply(200, WORKERS[name].ask(form_file(self.headers["Content-Type"], body) if name == "speech" else body))
-        except (OSError, ValueError, RuntimeError, KeyError) as e:
+        except (OSError, EOFError, ValueError, RuntimeError, KeyError) as e:
             self.reply(500, {"error": str(e)[:300]})
 
 
@@ -453,5 +637,6 @@ if __name__ == "__main__":
     elif len(sys.argv) > 1:
         child(sys.argv[1])
     else:
+        signal.signal(signal.SIGUSR1, signal.SIG_IGN)  # a new child process inherits this until it can take it
         threading.Thread(target=tidy, daemon=True).start()
         ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

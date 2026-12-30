@@ -53,13 +53,15 @@ Keystone's own versions of these are too slow for this CPU, so the port brings s
 ```sh
 /srv/keystone/bin/features.sh                    # what is on
 /srv/keystone/bin/features.sh speech on          # or: descriptions on, cameras on
+/srv/keystone/bin/features.sh speech best        # adds a larger model, for as much of a clip as time allows
 /srv/keystone/bin/features.sh speech small       # an older, less accurate model
 /srv/keystone/bin/features.sh speech off
 ```
 
 - **speech:** writes down what people say in a clip, in English only. Downloads 130 MB. Also turn on speech for your
-  cameras in Protect.
-- **descriptions:** one sentence per event, like "A man walking a dog on a street". Downloads 710 MB, keeps 210 MB, and
+  cameras in Protect. `speech best` downloads another 660 MB, takes about 15 minutes to install and uses about 700 MB of
+  memory while it writes. Expect mistakes when people are far from the camera or talk over each other.
+- **descriptions:** one sentence per event, like "A man walking a dog on a street". Downloads 710 MB, keeps 250 MB, and
   takes about 5 minutes to convert. The model is small, so expect it to be wrong now and then. It uses a recognised
   person's name in place of "a man" when the event has one known face.
 - **cameras:** finds people, vehicles and animals for third-party ONVIF cameras, as a virtual AI Port that you adopt in
@@ -121,7 +123,8 @@ Descriptions also ran on 16 real Protect events, from the event's arrival to its
 116 when 35 seconds of speech arrived with it. Protect allows 120. Speech now waits for the description, and an event with
 60 seconds of speech then took 66. Some of the sentences were wrong. Three real speech clips of 35 to 60 seconds took 24 to
 61 seconds to write down, with some words wrong. Only the first 60 seconds of a clip are written down.
-Those clips used the older speech model. The current one has written down one real clip, of 49 seconds, and nobody has checked its words.
+Those clips used the older speech model. The current ones have written down about ten
+real clips. Many words were wrong in the ones that were looked at, and none has been scored yet.
 
 Not tested: a real third-party camera, a full reinstall with the latest scripts, a second physical console, a power cut, a real upstream release installed by the timer, a newer AI Key version.
 
