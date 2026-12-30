@@ -30,7 +30,7 @@ Keystone's source is the `cloudkey` branch at `9ceeb34`.
   already has.
 - The CPU goes back to full speed at 80 °C instead of 75 °C after it got too hot. In a warm place it never cooled to
   75 °C, so it stayed slow. The limit is still 85 °C.
-- README.md says to turn Basic Understanding off and on after adopting.
+- README.md says to turn Basic Understanding off and on in a web browser after adopting, or Protect may send no events.
 
 ## v0.1.15-cloudkey.1 (2026-12-30)
 First release. Keystone's source is the `cloudkey` branch at `5071bbf`.

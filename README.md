@@ -32,8 +32,9 @@ bash install.sh
 ```
 
 4. In UniFi Protect, open **UniFi Devices** and adopt the AI Key. If it asks for a login, use `ubnt` / `ubnt`.
-5. In **Settings > Intelligence**, turn **Basic Understanding** off, then on again, and press **Apply Changes**. On Protect 7.4
-   it can show as on after a new adoption while parts of it are still off. Each camera also needs **Smart Detections** on.
+5. Open Protect in a web browser. In **Settings > Intelligence**, turn **Basic Understanding** off, then on again, and press
+   **Apply Changes**. On Protect 7.4 it can show as on after a new adoption while Protect sends no events. On one console,
+   doing this in the iOS app did not help and doing it in the browser did. Each camera also needs **Smart Detections** on.
 6. Leave it powered on for about two hours while it prepares its word list. Searches may be slow or incomplete until
    then. A restart continues where it stopped.
 
