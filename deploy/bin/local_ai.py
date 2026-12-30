@@ -175,10 +175,13 @@ class Speech:
         return load + talk * self.pace[which]
 
     def best(self, part, rest, left):
-        """1, the large model, for this part (seconds) if the normal one can still finish the ``rest`` in the time ``left``."""
+        """1, the large model, for this part (seconds) if the normal one can still finish the ``rest`` in the time ``left``.
+        Also whether that model was loaded just now: its file is only read when it first runs."""
         which = int(bool(self.folders[1]) and not HURRY and self.work(1, part) + self.work(0, rest) < left)
-        self.models[which] = self.models[which] or Parakeet(self.folders[which])
-        return which
+        new = not self.models[which]
+        if new:
+            self.models[which] = Parakeet(self.folders[which])
+        return which, new
 
     def run(self, wav, waited):
         import numpy as np
@@ -211,12 +214,12 @@ class Speech:
             if left < 0:  # busy with something else: the first part is better than nothing
                 print(f"speech: out of time, wrote down the first {start / self.RATE:.0f} s", file=sys.stderr, flush=True)
                 break
-            which = self.best(size / self.RATE + .4, sum(s / self.RATE + .4 for _, s in parts[n + 1:]), left)
+            which, new = self.best(size / self.RATE + .4, sum(s / self.RATE + .4 for _, s in parts[n + 1:]), left)
             large += size * which
             a, b = max(0, start - 3200), min(audio.size, start + size + 3200)  # 0.2 s of context on each side
             t = time.monotonic()
             text = spelling(self.models[which](audio[a:b]))
-            if size > 3 * self.RATE:  # the pace depends on heat and on what else runs
+            if size > 3 * self.RATE and not new:  # the pace depends on heat and on what else runs
                 self.pace[which] = (self.pace[which] + (time.monotonic() - t) * self.RATE / size) / 2
             if re.search(r"\w", text):
                 segments.append({"id": len(segments), "start": start / self.RATE, "end": min(audio.size, start + size) / self.RATE, "text": text})
