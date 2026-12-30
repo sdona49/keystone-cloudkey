@@ -53,13 +53,15 @@ Keystone's own versions of these are too slow for this CPU, so the port brings s
 ```sh
 /srv/keystone/bin/features.sh                    # what is on
 /srv/keystone/bin/features.sh speech on          # or: descriptions on, cameras on
+/srv/keystone/bin/features.sh speech best        # adds a larger model, for as much of a clip as time allows
 /srv/keystone/bin/features.sh speech small       # an older, less accurate model
 /srv/keystone/bin/features.sh speech off
 ```
 
 - **speech:** writes down what people say in a clip, in English only. Downloads 130 MB. Also turn on speech for your
-  cameras in Protect.
-- **descriptions:** one sentence per event, like "A man walking a dog on a street". Downloads 710 MB, keeps 210 MB, and
+  cameras in Protect. `speech best` downloads another 660 MB, takes about 15 minutes to install and uses about 700 MB of
+  memory while it writes. Expect mistakes when people are far from the camera or talk over each other.
+- **descriptions:** one sentence per event, like "A man walking a dog on a street". Downloads 710 MB, keeps 250 MB, and
   takes about 5 minutes to convert. The model is small, so expect it to be wrong now and then. It uses a recognised
   person's name in place of "a man" when the event has one known face.
 - **cameras:** finds people, vehicles and animals for third-party ONVIF cameras, as a virtual AI Port that you adopt in

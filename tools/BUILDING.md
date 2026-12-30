@@ -18,17 +18,28 @@ overwritten with a placeholder. The licence texts are in [`licenses/`](../licens
 The models are not here. `ncnn_recipe.py` writes the instructions in `install/models`, and `deploy/rebuild.py` uses them to
 rebuild the converted weights from the original downloads on the Cloud Key.
 
-The description model in `install/extras/describe` was made with `git_export.py` (the original PyTorch weights to two ONNX
-graphs) and `git_recipe.py` (8-bit numbers, and the recipe that makes the same file on the Cloud Key). They need PyTorch
-2.16, onnx 1.24 and onnxruntime 1.32 on a workstation:
+## The fast speech and description models
+`install/extras/ck_ops.so` is `tools/fast/ck_ops.c`, a small library of operators for ONNX Runtime (MIT, like the rest of
+this repository). This makes the same file, byte for byte, with `ziglang` 0.17.1 from PyPI:
 
 ```sh
-python git_export.py pytorch_model.bin 224 work && python git_recipe.py pytorch_model.bin work install/extras/describe
+cd tools/fast && python -m ziglang cc -target arm-linux-gnueabihf.2.36 -mcpu=cortex_a7 -O3 -shared -fPIC -s -I. ck_ops.c -o ck_ops.so -lm
 ```
 
-The recipe for the speech model, in `install/extras/speech`, was made with onnx and onnxruntime 1.32 from the 8-bit file
-that `install/extras.txt` lists:
+`onnxruntime_c_api.h` is ONNX Runtime 1.21's own header, unmodified (MIT). The graphs (`.onnx`) and recipes (`.json`) in
+`install/extras` hold no weights. They were made from the files that `install/extras.txt` lists, with Python packages
+`onnx` and `numpy`, and `torch` for the last one:
 
 ```sh
-python speech_recipe.py model.int8.onnx work && cp work/speech.json install/extras/speech/
+cd tools/fast
+python conformer.py model.int8.onnx ../../install/extras/speech/enc            # Parakeet 110M
+python conformer.py encoder.int8.onnx ../../install/extras/speech-large/enc    # Parakeet 0.6B
+python git_model.py pytorch_model.bin ../../install/extras/describe            # GIT-base
 ```
+
+Each also writes the weights (`.bin`). `deploy/rebuild.py` makes the same weights on the Cloud Key and checks them.
+
+**Why it is faster.** This CPU has no instruction for 8-bit dot products, and ONNX Runtime falls back to a slow way of
+doing them. Here every number is at most 63, so that 32 products can be added up in 16 bits before they are widened. Each
+column of weights gets as many steps as fit within that. The attention layers also run as one operator that stays inside
+the CPU's small cache.

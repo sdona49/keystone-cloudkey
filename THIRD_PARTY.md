@@ -14,7 +14,9 @@ This port's own files are under the [Apache License 2.0](LICENSE). The rest keep
 | Plate reader | [ankandrew/fast-plate-ocr](https://github.com/ankandrew/fast-plate-ocr) | MIT | downloaded at install |
 | YOLOX-nano (extras) | [Megvii-BaseDetection/YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) | Apache 2.0 | converted graph here, weights downloaded by `features.sh` |
 | GIT-base COCO (extras) | [microsoft/git-base-coco](https://huggingface.co/microsoft/git-base-coco) | MIT | graphs here, weights downloaded by `features.sh` |
-| Parakeet TDT-CTC 110M, English (extras) | [nvidia/parakeet-tdt_ctc-110m](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) by NVIDIA and Suno, packed by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | downloaded and repacked by `features.sh` |
+| Parakeet TDT-CTC 110M, English (extras) | [nvidia/parakeet-tdt_ctc-110m](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) by NVIDIA and Suno, packed by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | graph here, weights downloaded and repacked by `features.sh` |
+| Parakeet TDT 0.6B v2, English (extras) | [nvidia/parakeet-tdt-0.6b-v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) by NVIDIA, packed by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | graph here, weights downloaded and repacked by `features.sh speech best` |
+| ONNX Runtime 1.21 C header | [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) | MIT | `tools/fast/onnxruntime_c_api.h`, unmodified |
 | Moonshine tiny, English (extras) | [moonshine-ai/moonshine](https://github.com/moonshine-ai/moonshine), packed by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | MIT | downloaded by `features.sh` |
 | Silero VAD (extras) | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) | MIT | downloaded by `features.sh` |
 | sherpa-onnx (extras) | [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0 | downloaded by `features.sh` |

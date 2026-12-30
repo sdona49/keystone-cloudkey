@@ -515,13 +515,26 @@ class Worker:
 WORKERS = {name: Worker(name) for name in JOBS}
 
 
+def read_ahead(path):
+    """Keep the large model's file in spare memory, where the system can take it back at any time: from the slow flash it
+    loads in half a minute, and a clip has little more than one."""
+    with open(path, "rb") as f:
+        while f.read(1 << 20) and not Worker.busy.locked():
+            pass
+
+
 def tidy():
+    large, read_for = f"{MODELS}/speech/large/enc.bin", -1
     while True:
         time.sleep(min(30, IDLE))
         with Worker.busy:
             for w in WORKERS.values():
                 if w.proc and time.monotonic() - w.used > IDLE:
                     w.stop()
+        last = max(w.used for w in WORKERS.values())
+        if last != read_for and os.path.exists(large):  # once after each busy spell, so it never competes for memory
+            read_for = last
+            read_ahead(large)
 
 
 def form_file(kind, body):
