@@ -536,7 +536,7 @@ _SPEECH_HOLD_SECONDS = 75.0
 
 
 def _speech_hold(payload: dict[str, Any], max_audio_seconds: float) -> float:
-    """How long speech may wait. On a slow host it takes up to its own length, so a long clip starts sooner."""
+    """How long speech may wait. On a slow host it takes up to its own length and 20 s, so a long clip starts sooner."""
     seconds = max_audio_seconds
     try:
         query = dict(parse_qsl(urlsplit(str(payload.get("reqUrl") or "")).query))
@@ -545,7 +545,7 @@ def _speech_hold(payload: dict[str, Any], max_audio_seconds: float) -> float:
             seconds = min(length, max_audio_seconds)
     except (KeyError, TypeError, ValueError):
         pass  # unknown length: expect the longest
-    return max(0.0, min(_SPEECH_HOLD_SECONDS, 110.0 - seconds))
+    return max(0.0, min(_SPEECH_HOLD_SECONDS, 100.0 - seconds))
 
 
 class _LiveJobQueue(asyncio.PriorityQueue[_QueuedJob]):

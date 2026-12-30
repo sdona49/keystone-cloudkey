@@ -2840,7 +2840,7 @@ async def test_speech_waits_for_captions_but_not_for_long(worker):
     # A long clip needs more of Protect's 120 s for itself, up to stt.max_audio_seconds.
     worker.config.stt.max_audio_seconds = 60
     for clip in ({"seconds": 60}, {"seconds": 300}, {"payload": {}}, {"payload": {"reqUrl": "/x?start=0&end=60000"}}):
-        assert take(49, **clip) is None and take(51, **clip) == "speechToText"
+        assert take(39, **clip) is None and take(41, **clip) == "speechToText"
     worker._active_captions = 0
     assert take(1) == "speechToText"
     worker._speech_timer.cancel()
