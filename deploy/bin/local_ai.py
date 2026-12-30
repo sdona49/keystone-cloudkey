@@ -5,7 +5,8 @@ Keystone can send both jobs to any OpenAI-style server. This one runs beside it,
                                   (English)
   POST /v1/chat/completions       GIT-base describes a close-up of the subject, where Protect saw it or YOLOX-nano finds it
 
-Each model runs in a child process that starts on first use and ends after IDLE seconds, which returns all its memory.
+Each model runs in a child process. The one for descriptions stays loaded. The one for speech starts on first use and ends
+after IDLE seconds, which returns all its memory.
 """
 import base64
 import ctypes
@@ -502,6 +503,12 @@ class Worker:
             self.proc.stdout.close()
             self.proc = None
 
+    def start(self):
+        if self.proc is None or self.proc.poll() is not None:
+            self.stop()
+            self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), self.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        return self.proc
+
     def ask(self, body):
         asked = time.monotonic()
         with Worker.count:
@@ -510,10 +517,7 @@ class Worker:
                 Worker.running.send_signal(signal.SIGUSR1)  # finish soon
         with Worker.busy:
             started = time.monotonic()
-            if self.proc is None or self.proc.poll() is not None:
-                self.stop()
-                self.proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), self.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-            proc = self.proc
+            proc = self.start()
             alarm = threading.Timer(max(10, LIMIT - (started - asked)), proc.kill)
             alarm.start()
             with Worker.count:
@@ -560,12 +564,14 @@ def read_ahead(path):
 
 def tidy():
     large = f"{MODELS}/speech/large/enc.bin"
+    if os.path.exists(f"{MODELS}/describe"):
+        with Worker.busy:  # it stays loaded: an AI Summary asked for by hand has 15 s, and loading would take most of them
+            WORKERS["describe"].start()
     while True:
         time.sleep(min(30, IDLE))
         with Worker.busy:
-            for w in WORKERS.values():
-                if w.proc and time.monotonic() - w.used > IDLE:
-                    w.stop()
+            if WORKERS["speech"].proc and time.monotonic() - WORKERS["speech"].used > IDLE:
+                WORKERS["speech"].stop()
         if os.path.exists(large):
             read_ahead(large)
 
@@ -606,9 +612,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(413 if name else 404, {"error": "not found or too large"})
         try:
             body = bytes(receive(self.rfile, size))
-            self.reply(200, WORKERS[name].ask(form_file(self.headers["Content-Type"], body) if name == "speech" else body))
+            answer = 200, WORKERS[name].ask(form_file(self.headers["Content-Type"], body) if name == "speech" else body)
         except (OSError, EOFError, ValueError, RuntimeError, KeyError) as e:
-            self.reply(500, {"error": str(e)[:300]})
+            answer = 500, {"error": str(e)[:300]}
+        try:
+            self.reply(*answer)
+        except OSError:
+            print(f"{name}: Keystone stopped waiting for this one", file=sys.stderr)
 
 
 def check():

@@ -32,7 +32,8 @@ bash install.sh
 ```
 
 4. In UniFi Protect, open **UniFi Devices** and adopt the AI Key. If it asks for a login, use `ubnt` / `ubnt`.
-5. Choose your cameras under **Settings > Intelligence**.
+5. In **Settings > Intelligence**, turn **Basic Understanding** off, then on again, and press **Apply Changes**. On Protect 7.4
+   it can show as on after a new adoption while parts of it are still off. Each camera also needs **Smart Detections** on.
 6. Leave it powered on for about two hours while it prepares its word list. Searches may be slow or incomplete until
    then. A restart continues where it stopped.
 
@@ -74,7 +75,8 @@ Keystone's own versions of these are too slow for this CPU, so the port brings s
   reachable while it is on. **Not yet tested with a real third-party camera.**
 
 Speech and descriptions run in `keystone-local-ai.service`. It listens on the Cloud Key only, runs as a user that cannot
-read Keystone's data, and sends nothing anywhere. Its models load when first needed and leave memory after 5 idle minutes.
+read Keystone's data, and sends nothing anywhere. The model for descriptions stays loaded. The one for
+speech loads when needed and leaves memory after 5 idle minutes.
 Each command restarts Keystone and puts the old settings back if it does not reconnect to Protect.
 
 **With several cameras,** start with descriptions on and speech off. The Cloud Key does one thing at a time and Protect waits

@@ -104,7 +104,7 @@ come in bursts do worse than these. Late work is dropped, and Protect keeps its 
 
 ## CPU speed and heat
 Ubiquiti runs this CPU at 747.5 MHz and the port runs it at 1.04 GHz. The firmware does not slow the CPU down when it
-gets hot, so `keystone-clock.service` does: back to 747.5 MHz at 85 °C, and up again at 75 °C. This test ran without it:
+gets hot, so `keystone-clock.service` does: back to 747.5 MHz at 85 °C, and up again at 80 °C. This test ran without it:
 
 | Clock | One picture | Hottest, one busy event a minute | Hottest, non-stop load |
 | --- | --- | --- | --- |
@@ -133,8 +133,12 @@ Measured on 29 and 30 December 2026 at 1.04 GHz, through Keystone's own code, wi
 | Description (GIT-base) | one picture | 6.8 to 7.5 s | 253 MB |
 | Camera detection (YOLOX-nano, ncnn) | one picture at 416x416 | 0.45 s | 107 MB |
 
-The first clip or picture after 5 idle minutes also loads the model: 5 to 14 s. The large speech model is 600 MB and the flash
-reads 23 MB/s, so its file is kept in memory that nothing else uses. When it isn't there, less of a clip is written by it.
+The first clip after 5 idle minutes also loads the speech model: 5 to 14 s. The large one is 600 MB and the flash reads
+23 MB/s, so its file is kept in memory that nothing else uses. When it isn't there, less of a clip is written by it.
+
+The description model stays loaded, because Protect waits only 15 s for an AI Summary that you ask for by hand. That one
+also skips the search for new faces and uses the nearest key frame. Getting it from a 10 s clip at 1080p60 takes 1.1 s,
+and the exact moment took 5 to 7 s.
 
 What one camera costs, on a stream played at live speed with one picture a second:
 
