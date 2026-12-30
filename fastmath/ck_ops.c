@@ -24,7 +24,8 @@ static const OrtApi *ort;
 enum { MR = 4, NR = 16, STEPS = 16 };
 
 #ifdef A7
-#define STEP "vld1.8 {d0-d1},[%[b]]!\n vld1.8 {d2[]},[%[a]]!\n vld1.8 {d3[]},[%[a]]!\n vld1.8 {d4[]},[%[a]]!\n vld1.8 {d5[]},[%[a]]!\n" \
+// One step: sixteen weights times the next number of each of four rows. 24 cycles, 16 of them multiplying.
+#define STEP "vld1.8 {d0-d1},[%[b]]!\n vld1.32 {d6[0]},[%[a]]!\n vdup.8 d2,d6[0]\n vdup.8 d3,d6[1]\n vdup.8 d4,d6[2]\n vdup.8 d5,d6[3]\n" \
   "vmlal.s8 q8,d0,d2\n vmlal.s8 q9,d1,d2\n vmlal.s8 q10,d0,d3\n vmlal.s8 q11,d1,d3\n vmlal.s8 q12,d0,d4\n vmlal.s8 q13,d1,d4\n vmlal.s8 q14,d0,d5\n vmlal.s8 q15,d1,d5\n"
 #define WIDEN(a0, a1, b0, b1) "vld1.32 {d0-d3},[%[o]:128]!\n vld1.32 {d4-d7},[%[o]:128]\n sub %[o],%[o],#32\n" \
   "vaddw.s16 q0,q0," a0 "\n vaddw.s16 q1,q1," a1 "\n vaddw.s16 q2,q2," b0 "\n vaddw.s16 q3,q3," b1 "\n" \
