@@ -30,7 +30,7 @@ in_root() { local id=$1; shift; chroot --userspec=$id:$id --groups=$id $R /usr/b
 
 check() {
   [ "$(id -u)" = 0 ] || die "run this as root"
-  [ "$(uname -m)" = armv7l ] && [[ "$(ubnt-tools id 2>/dev/null)" == *board.sysid=0xe940* ]] ||
+  [ "$(uname -m)" = armv7l ] && grep -qs '^UCK\.mtk7623\.' /usr/lib/version ||
     die "this only supports the UniFi Cloud Key Gen1 (UC-CK). Gen2 and other models are different hardware."
   grep -q '^UCK\.mtk7623\.v1\.1\.' /usr/lib/version || die "update the Cloud Key to its latest firmware (1.1.x) first"
   mountpoint -q /srv || die "/srv is not mounted"

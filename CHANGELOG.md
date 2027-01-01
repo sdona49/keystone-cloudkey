@@ -1,13 +1,14 @@
 # Changelog
 
-Versions are named after the Keystone release they are built on, plus a number that goes up with each release of this
-port: `v0.1.15-cloudkey.2` would be the second release on Keystone 0.1.15.
+Versions are plain numbers that go up by one with each release of this port: 0.16 comes after 0.15. They are not Keystone's
+own versions; each entry names the Keystone release it is built on. 0.13 to 0.15 were first published as
+`v0.1.15-cloudkey.1` to `v0.1.15-cloudkey.3`.
 
 The installer and the weekly update always use the newest `main` and `cloudkey` branches, not a tag. The tags show what
 changed and when.
 
-## v0.1.15-cloudkey.3 (2026-12-30)
-Keystone's source is the `cloudkey` branch at `3d22d7d`.
+## 0.15 (2026-12-30)
+Keystone's source is the `cloudkey` branch at `3d22d7d`, built on Keystone 0.1.15.
 
 - An AI Summary that you ask for by hand in Protect should now arrive in time. Protect waits only 15 s, and most took
   longer. The description model is the same. It now stays loaded, Keystone takes the nearest key frame, and it uses only
@@ -19,8 +20,8 @@ Keystone's source is the `cloudkey` branch at `3d22d7d`.
 - The CPU goes back to full speed at 80 °C instead of 75 °C after it got too hot. In a warm place it never cooled to
   75 °C, so it stayed slow. The limit is still 85 °C.
 
-## v0.1.15-cloudkey.2 (2026-12-30)
-Keystone's source is the `cloudkey` branch at `4c6d2d1`.
+## 0.14 (2026-12-30)
+Keystone's source is the `cloudkey` branch at `4c6d2d1`, built on Keystone 0.1.15.
 
 - Speech-to-text uses more accurate models. `speech on` is now Parakeet 110M. The new `speech best` adds Parakeet 0.6B and
   lets it write down as much of a clip as time allows. On one-minute clips of a meeting with the microphone on the table,
@@ -39,8 +40,8 @@ Keystone's source is the `cloudkey` branch at `4c6d2d1`.
 - A long clip starts sooner, so that its text arrives within the 120 seconds that Protect allows. A shorter one uses the large
   model for less of it, because it may already have waited for a description.
 
-## v0.1.15-cloudkey.1 (2026-12-30)
-First release. Keystone's source is the `cloudkey` branch at `5071bbf`.
+## 0.13 (2026-12-30)
+First release. Keystone's source is the `cloudkey` branch at `5071bbf`, built on Keystone 0.1.15.
 
 - An installer for any UniFi Cloud Key Gen1, with search, faces and licence plates.
 - Adopt, Remove and the reset button work like on a real AI Key. A reinstall is the same device to Protect.
