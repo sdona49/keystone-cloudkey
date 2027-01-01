@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - run: bash tools/ci.sh
       - run: |
-          tag=$(sed -n 's/^## \(v[^ ]*\).*/\1/p' CHANGELOG.md | head -1)
+          tag=$(sed -n 's/^## \([^ ]*\).*/\1/p' CHANGELOG.md | head -1)
           bash tools/release_notes.sh "$tag" > "$RUNNER_TEMP/notes.md"
           if gh release view "$tag" >/dev/null 2>&1; then echo "::error::$tag is already released; add a new version to CHANGELOG.md first"; exit 1; fi
           gh release create "$tag" --target "$GITHUB_SHA" --latest --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"

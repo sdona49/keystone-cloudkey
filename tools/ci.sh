@@ -26,7 +26,7 @@ bad=$(sed 's/#.*//' install/debs.txt install/wheels.txt install/models.txt insta
 [ -z "$bad" ] || { echo "lines without a checksum:"; echo "$bad"; exit 1; }
 
 echo "== changelog"
-for t in $(sed -n "s/^## \(v[^ ]*\).*/\1/p" CHANGELOG.md); do bash tools/release_notes.sh "$t" >/dev/null; done
+for t in $(sed -n "s/^## \([^ ]*\).*/\1/p" CHANGELOG.md); do bash tools/release_notes.sh "$t" >/dev/null; done
 
 echo "== script updates"
 bash tools/test_script_updates.sh "$PWD/deploy" 2>&1 | grep -v 'syntax error' | sed -E 's/scripts [0-9a-f]{16}/scripts HASH/' |
